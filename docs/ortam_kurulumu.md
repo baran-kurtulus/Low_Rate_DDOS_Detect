@@ -7,7 +7,7 @@ Bu rehber, sanal makinenin her zaman açık duran bir **Windows masaüstünde** 
 ```
 Dizüstü (Mac/Win) ─┐
                    ├── Tailscale (özel ağ) ──► Windows masaüstü ─► Hyper-V ─► Ubuntu 22.04 (sdn-vm)
-Masaüstü (Win) ────┘                                                         Mininet, OVS, Ryu, Claude Code, proje deposu
+Masaüstü (Win) ────┘                                                         Mininet, OVS, os-ken, Claude Code, proje deposu
 ```
 
 Aşağıda `kullanici` yazan her yere Ubuntu'da oluşturduğunuz kullanıcı adını yazın.
@@ -74,7 +74,7 @@ Get-VMDvdDrive sdn-vm | Remove-VMDvdDrive
 
 ```bash
 sudo apt update && sudo apt upgrade -y
-sudo apt install -y mininet openvswitch-switch hping3 iperf3 tshark git python3-pip python3-venv curl
+sudo apt install -y mininet openvswitch-switch hping3 iperf3 tshark git python3-pip python3-venv python3-scapy curl
 ```
 
 `tshark` kurulurken "Should non-superusers be able to capture packets?" sorusuna **Yes** deyin.
@@ -156,6 +156,26 @@ git clone git@github.com:baran-kurtulus/Low_Rate_DDOS_Detect.git ~/Low_Rate_DDOS
 
 VS Code'da **File → Open Folder** ile `~/Low_Rate_DDOS_Detect` klasörünü açın. Geliştirmeyi yalnızca bu kopyada yapın; ana bilgisayarda ayrı bir kopyada çalışmak iki kopyanın birbirinden ayrılmasına yol açar.
 
+### Python sanal ortamı (os-ken ve ML)
+
+Kontrolcü (os-ken) ve makine öğrenmesi kodu depo kökündeki `.venv` ortamında çalışır. Mininet topolojisi ve saldırı betikleri ise `sudo` ile sistem Python'unda çalışır; onlar için ek kurulum gerekmez.
+
+```bash
+cd ~/Low_Rate_DDOS_Detect
+python3 -m venv .venv
+source .venv/bin/activate
+pip install --upgrade pip
+pip install -r env/requirements.txt
+```
+
+`env/requirements.txt` henüz depoda yoksa (2. hafta öncesi) paketleri doğrudan kurun:
+
+```bash
+pip install os-ken scikit-learn xgboost pandas numpy matplotlib seaborn joblib psutil jupyter
+```
+
+VS Code'da `Ctrl+Shift+P` → **Python: Select Interpreter** → `.venv` seçin ki editör ve terminal bu ortamı kullansın.
+
 ## Adım 10 — Mininet için sudo izni ve Claude Code
 
 **Sudo izni** (yalnızca proje komutları için şifresiz):
@@ -202,7 +222,20 @@ sudo mn --test pingall --switch ovsk,protocols=OpenFlow13
 sudo mn -c
 ```
 
-`Results: 0% dropped` görüyorsanız ortam hazır.
+Ardından os-ken kontrolcüsüyle deneyin. Birinci terminalde:
+
+```bash
+cd ~/Low_Rate_DDOS_Detect && source .venv/bin/activate
+osken-manager os_ken.app.simple_switch_13
+```
+
+İkinci terminalde:
+
+```bash
+sudo mn --topo tree,depth=2,fanout=3 --controller=remote,ip=127.0.0.1,port=6653 --switch ovsk,protocols=OpenFlow13
+```
+
+Mininet istemcisinde `pingall` yazın. İki testte de `0% dropped` görüyorsanız ortam hazır. `exit` ile çıkıp `sudo mn -c` çalıştırın.
 
 ---
 
@@ -273,5 +306,7 @@ Multipass ile oluşturulan sanal makinede OpenSSH zaten kuruludur; Adım 7'deki 
 | Sanal makine açılmıyor, "No operating system was loaded" | Adım 3'teki `SecureBootTemplate` satırının çalıştığını kontrol edin. |
 | `ssh: Could not resolve hostname sdn-vm` | İki cihazda da Tailscale açık mı, aynı hesapta mı, MagicDNS açık mı kontrol edin. `tailscale status` ile cihazları listeleyin. |
 | Mininet "Exception: Error creating interface pair" veya artık kalan arayüzler | `sudo mn -c` çalıştırın. |
-| `ryu-manager` açılırken eventlet hatası | Ryu için Python 3.8 ve `eventlet==0.30.2` gerekir; ya da os-ken kullanın (bkz. `CLAUDE.md`). |
+| `osken-manager: command not found` | Sanal ortam etkin değil: `source .venv/bin/activate`. |
+| Kontrolcü açık ama `pingall` başarısız | Mininet komutunda `protocols=OpenFlow13` ve port `6653` olduğunu kontrol edin; kontrolcü terminalinde bağlantı mesajı görünmeli. |
+| İnternetteki bir Ryu örneği çalışmıyor | `from ryu...` satırlarını `from os_ken...` olarak değiştirin; `ryu-manager` yerine `osken-manager` kullanın. |
 | `.sh` betiği Linux'ta `\r: command not found` hatası veriyor | Dosya Windows satır sonlarıyla kaydedilmiş. `sed -i 's/\r$//' dosya.sh` ile düzeltin; kalıcı çözüm depoda `.gitattributes` kullanmaktır. |
