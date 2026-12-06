@@ -16,7 +16,7 @@ Kapsam dışı: derin paket incelemesi (DPI), çoklu kontrolcü, fiziksel anahta
 
 ## Ortam
 
-- Çalışma ortamı **Ubuntu 22.04 sanal makinesi**. Mac ve Windows'tan SSH (VS Code Remote-SSH) ile bağlanılıyor. Mininet ve OVS yalnızca bu sanal makinede çalışır; Windows veya macOS'ta Mininet komutu çalıştırmaya çalışma.
+- Çalışma ortamı **Ubuntu 22.04 sanal makinesi** (`sdn-vm`). Mac ve Windows'tan Tailscale + SSH (VS Code Remote-SSH) ile bağlanılıyor. Kurulum adımları: [docs/ortam_kurulumu.md](docs/ortam_kurulumu.md). Mininet ve OVS yalnızca bu sanal makinede çalışır; Windows veya macOS'ta Mininet komutu çalıştırmaya çalışma.
 - Kontrolcü: **KARAR VERİLMEDİ: Ryu (Python 3.8 + `eventlet==0.30.2`) veya os-ken (Python 3.10+)**. Karar verilince burayı güncelle. Kod tabanı yalnızca birini hedefler; ikisini karıştırma.
 - OpenFlow sürümü 1.3. Anahtarlayıcılar `--switch ovsk,protocols=OpenFlow13 --controller=remote,ip=127.0.0.1,port=6653` ile başlatılır.
 - Python bağımlılıkları `env/requirements.txt` içinde; yeni paket eklersen oraya da yaz.
