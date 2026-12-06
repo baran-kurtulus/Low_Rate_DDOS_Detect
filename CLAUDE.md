@@ -17,25 +17,26 @@ Kapsam dışı: derin paket incelemesi (DPI), çoklu kontrolcü, fiziksel anahta
 ## Ortam
 
 - Çalışma ortamı **Ubuntu 22.04 sanal makinesi** (`sdn-vm`). Mac ve Windows'tan Tailscale + SSH (VS Code Remote-SSH) ile bağlanılıyor. Kurulum adımları: [docs/ortam_kurulumu.md](docs/ortam_kurulumu.md). Mininet ve OVS yalnızca bu sanal makinede çalışır; Windows veya macOS'ta Mininet komutu çalıştırmaya çalışma.
-- Kontrolcü: **os-ken** (Ryu çatalı). Import'lar `os_ken.` ile başlar, çalıştırıcı `osken-manager`. Ryu import etme; internetteki Ryu örneklerini `ryu.` → `os_ken.` olarak uyarla.
+- Kontrolcü: **Ryu 4.34**, `eventlet==0.30.2` ile, çalıştırıcı `ryu-manager`. os-ken kullanma: güncel sürümlerinde `osken-manager` ve örnek uygulamalar yok. Ryu'nun dahili `hub` modülü eventlet tabanlıdır; olay işleyicilerinde uzun süren bloklayıcı iş yapma, aksi hâlde tüm OpenFlow mesajları bekler. Model başlangıçta bir kez yüklenir; tahmin toplu ve kısa sürmeli.
 - OpenFlow sürümü 1.3. Anahtarlayıcılar `--switch ovsk,protocols=OpenFlow13 --controller=remote,ip=127.0.0.1,port=6653` ile başlatılır.
-- İki Python ortamı var, ikisi de Python 3.10:
-  - **Sistem Python'u (`sudo` ile):** Mininet topolojisi ve saldırı betikleri. Scapy apt'tan (`python3-scapy`) gelir.
-  - **`.venv` (depo kökünde):** os-ken kontrolcüsü, ML eğitimi ve notebook'lar. Model eğitimi ve kontrolcü aynı ortamda olmalı; aksi hâlde `joblib` ile kaydedilen model açılmayabilir.
-- Python bağımlılıkları `env/requirements.txt` içinde; yeni paket eklersen oraya da yaz.
+- İki Python ortamı var:
+  - **Sistem Python'u, 3.10 (`sudo` ile):** Mininet topolojisi ve saldırı betikleri. Scapy apt'tan (`python3-scapy`) gelir. Bu kodda Ryu import etme.
+  - **`.venv`, Python 3.9 (depo kökünde):** Ryu kontrolcüsü, ML eğitimi ve notebook'lar. Model eğitimi ve kontrolcü aynı ortamda olmalı; aksi hâlde `joblib` ile kaydedilen model açılmayabilir. Bu ortamda yazılan kod Python 3.9 ile uyumlu olmalı (ör. `match` ifadesi ve `X | Y` tip birleşimi kullanma).
+- Python bağımlılıkları `env/requirements.txt` içinde (sabitlenmiş sürümler); yeni paket eklersen oraya da yaz. `eventlet` ve `setuptools` sürümlerini yükseltme.
 - Alınan tasarım kararlarının tamamı ve gerekçeleri: `PROJE_PLANI.md` Bölüm 1. Bu kararlarla çelişen bir değişiklik yapmadan önce kullanıcıya sor.
 
 ### Root yetkisi
 
-`mn`, `ovs-vsctl`, `ovs-ofctl` ve `hping3` root ister. Bunlar için `/etc/sudoers.d/mininet` altında şifresiz sudo tanımlı (tanımlı değilse komutu kullanıcıya bırak). Hiçbir zaman şifre girmeye veya sudoers'ı genişletmeye çalışma.
+`mn`, `ovs-vsctl`, `ovs-ofctl` ve `hping3` root ister. Bunlar için `/etc/sudoers.d/mininet` altında şifresiz sudo tanımlı (tanımlı değilse komutu kullanıcıya bırak). Hiçbir zaman şifre girmeye veya sudoers'ı genişletmeye çalışma. `sudo python3 ...` (topoloji ve deney betikleri) bu listede olmayabilir; şifre sorarsa komutu kullanıcıya bırak.
 
 ### Sık kullanılan komutlar
 
 ```bash
 sudo mn -c                                   # çöken Mininet oturumundan sonra temizlik (her deneyden önce de çalıştır)
-sudo mn --test pingall --switch ovsk,protocols=OpenFlow13
+sudo mn --topo tree,depth=2,fanout=3 --controller=remote,ip=127.0.0.1,port=6653 --switch ovsk,protocols=OpenFlow13
+                                             # kontrolcüsüz `mn` kullanma: ovs-testcontroller bilerek kurulu değil (6653 ile çakışır)
 sudo ovs-ofctl -O OpenFlow13 dump-flows s1   # anahtarlayıcı kurallarını görme
-source .venv/bin/activate && osken-manager controller/sdn_ips_controller.py
+source .venv/bin/activate && ryu-manager controller/sdn_ips_controller.py
 ```
 
 ## Depo yapısı
@@ -44,7 +45,7 @@ source .venv/bin/activate && osken-manager controller/sdn_ips_controller.py
 env/         kurulum betikleri, Dockerfile, requirements.txt
 topology/    Mininet topolojisi
 traffic/     meşru trafik ve saldırı üreticileri, senaryolar
-controller/  os-ken uygulamaları (anahtarlama, istatistik, öznitelik, dedektörler, IPS)
+controller/  Ryu uygulamaları (anahtarlama, istatistik, öznitelik, dedektörler, IPS)
 ml/          ön işleme, eğitim, notebook'lar, modeller
 data/        raw/ ve processed/ (Git'e girmez)
 experiments/ deney koşucusu ve sonuçlar

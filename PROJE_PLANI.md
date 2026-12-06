@@ -10,7 +10,7 @@ Kaynak: `502631003_502631010_502631022.docx` (proje öneri formu) ve `ilk_sunum_
 
 ## 0. Bitmiş proje neye benzeyecek
 
-Mininet'te Open vSwitch anahtarlayıcılarından oluşan bir ağaç topolojisi çalışır. Anahtarlayıcıların akış tablosu kapasitesi, donanımdaki küçük TCAM'i taklit edecek şekilde sınırlandırılmıştır. Meşru istemciler iperf3, HTTP ve ping trafiği üretir. Saldırgan hostlar düşük oranlı TCP SYN/ACK darbeleri, yavaş UDP, düşük oranlı ICMP ve akış tablosu şişirme saldırıları yapar. os-ken (Ryu çatalı) kontrolcüsü 3 saniyede bir `OFPFlowStatsRequest` gönderir, silinen akışları `OFPFlowRemoved` ile anında yakalar, öznitelik çıkarır ve hafif bir modele (Random Forest veya XGBoost) verir. Model bir kaynağı saldırgan sayarsa kontrolcü `OFPMatch(ipv4_src=saldırgan, ip_proto=proto)` eşlemesiyle, yüksek öncelikli ve `hard_timeout`'lu bir DROP kuralı yazar. Meşru trafik aynı anahtarlayıcıda kesilmeden sürer.
+Mininet'te Open vSwitch anahtarlayıcılarından oluşan bir ağaç topolojisi çalışır. Anahtarlayıcıların akış tablosu kapasitesi, donanımdaki küçük TCAM'i taklit edecek şekilde sınırlandırılmıştır. Meşru istemciler iperf3, HTTP ve ping trafiği üretir. Saldırgan hostlar düşük oranlı TCP SYN/ACK darbeleri, yavaş UDP, düşük oranlı ICMP ve akış tablosu şişirme saldırıları yapar. Ryu kontrolcüsü 3 saniyede bir `OFPFlowStatsRequest` gönderir, silinen akışları `OFPFlowRemoved` ile anında yakalar, öznitelik çıkarır ve hafif bir modele (Random Forest veya XGBoost) verir. Model bir kaynağı saldırgan sayarsa kontrolcü `OFPMatch(ipv4_src=saldırgan, ip_proto=proto)` eşlemesiyle, yüksek öncelikli ve `hard_timeout`'lu bir DROP kuralı yazar. Meşru trafik aynı anahtarlayıcıda kesilmeden sürer.
 
 Başarı ölçütleri (öneri formunda yazan hedefler):
 
@@ -28,9 +28,9 @@ Belgelerde açık kalan veya uygulamada sorun çıkaracak noktalar için verilen
 
 | # | Konu | Karar | Gerekçe |
 |---|---|---|---|
-| 1 | Kontrolcü | **os-ken** (Python 3.10, Ubuntu 22.04'ün kendi Python'u) | Ryu güncellenmiyor ve Python 3.8 ile eski eventlet ister. os-ken ile kontrolcü ve ML kütüphaneleri aynı ortamda çalışır; eğitilen model kontrolcüde aynı sürümle açılır. API Ryu ile aynı (`ryu.` → `os_ken.`, `ryu-manager` → `osken-manager`). Yedek plan: Python 3.8 ortamında Ryu. Raporda "Ryu (os-ken çatalı)" yazılır. |
+| 1 | Kontrolcü | **Ryu 4.34**, ayrı bir **Python 3.9** sanal ortamında (`.venv`), `eventlet==0.30.2` ile. ML eğitimi de aynı ortamda yapılır | os-ken ilk tercihti, ama güncel sürümünden (4.0.0, Kasım 2025 ve sonrası) `osken-manager` komutu kaldırılmış ve hiçbir sürümünde `simple_switch_13` gibi örnek uygulamalar yok; os-ken artık yalnızca OpenStack içine gömülü kullanım için geliştiriliyor. Ryu güncellenmiyor ama tam ve kararlı; öğreticiler ve örnekler birebir çalışır. Ryu yeni Python sürümleriyle sorun çıkardığı için 3.9 kullanılır. Kontrolcü ile model aynı ortamda eğitildiği için `joblib` sürüm uyumsuzluğu olmaz; scikit-learn, XGBoost ve pandas Python 3.9'u destekleyen sürümlerle kurulur. |
 | 2 | Sorgu periyodu | **T = 3 s**; deneyde 1, 3, 5 s karşılaştırılır | Öneri formunda T değeri metne geçmemiş ("her saniyede bir (ör. )"); sunum ve risk bölümü 3 s diyor. |
-| 3 | Kural granülaritesi | TCP/UDP: **5'li** (`ipv4_src, ipv4_dst, ip_proto, L4 kaynak/hedef port`). ICMP: `ipv4_src, ipv4_dst, ip_proto` | Ryu/os-ken'in örnek `simple_switch_13` uygulaması MAC bazlı kural yazar; IP/protokol düzeyinde istatistik çıkmaz. Portlar eşlemeye katılmazsa tablo şişirme saldırısı (hedef port değiştirerek) yeni kural üretmez ve deneyde etkisiz kalır. |
+| 3 | Kural granülaritesi | TCP/UDP: **5'li** (`ipv4_src, ipv4_dst, ip_proto, L4 kaynak/hedef port`). ICMP: `ipv4_src, ipv4_dst, ip_proto` | Ryu'nun örnek `simple_switch_13` uygulaması MAC bazlı kural yazar; IP/protokol düzeyinde istatistik çıkmaz. Portlar eşlemeye katılmazsa tablo şişirme saldırısı (hedef port değiştirerek) yeni kural üretmez ve deneyde etkisiz kalır. |
 | 4 | TCAM emülasyonu | Her anahtarlayıcıda `flow_limit = 1000`, `overflow_policy = refuse` | OVS yazılımsal anahtarlayıcıdır, tablosu yüz binlerce kural alır. Sınır konmazsa tablo şişirme saldırısı tabloyu dolduramaz ve "TCAM dolar" etkisi görünmez. Raporda "TCAM kapasitesi `flow_limit` ile emüle edildi" diye belirtilir. |
 | 5 | Zaman aşımları | Normal kurallar: `idle_timeout = 10 s`, `hard_timeout = 0`, `OFPFF_SEND_FLOW_REM`. DROP kuralları: `hard_timeout = 60 s` | Normal akışlarda `hard_timeout` sayaçları periyodik sıfırlar ve gereksiz PacketIn üretir. |
 | 6 | Kısa ömürlü akışlar | `EventOFPFlowRemoved` sorgu beklenmeden işlenir; anahtarlayıcı düzeyinde **PacketIn hızı** öznitelik olarak eklenir | SYN darbesi ve tablo şişirme akışları iki sorgu arasında silinebilir. PacketIn artışı tablo şişirmenin en net işaretidir. |
@@ -50,7 +50,7 @@ Belgelerde açık kalan veya uygulamada sorun çıkaracak noktalar için verilen
 | Modül | Sahip (öneri) | İçerik |
 |---|---|---|
 | 1. Topoloji ve trafik üretimi | Kişi A | `topology.py`, TCAM sınırı, `traffic_generator.py`, `attack_simulator.py`, senaryo betikleri |
-| 2. Telemetri ve öznitelik çıkarımı | Kişi B | os-ken uygulaması, `stats_collector.py`, öznitelik hesabı, CSV kayıt, etiketleme |
+| 2. Telemetri ve öznitelik çıkarımı | Kişi B | Ryu uygulaması, `stats_collector.py`, öznitelik hesabı, CSV kayıt, etiketleme |
 | 3. Sınıflandırma ve önleme | Kişi C | Eşik dedektörleri, ön işleme, model eğitimi, model entegrasyonu, DROP mekanizması, değerlendirme |
 
 Rapor ve sunum ortak yazılır; her kişi kendi modülünün bölümünü yazar.
@@ -64,7 +64,7 @@ Low_Rate_DDOS_Detect/
 ├── README.md
 ├── docs/                    # öneri formu, sunumlar, mimari diyagram, rapor, ortam kurulumu
 ├── env/
-│   ├── requirements.txt     # os-ken + ML kütüphaneleri (Python 3.10)
+│   ├── requirements.txt     # Ryu + ML kütüphaneleri (Python 3.9, pip freeze çıktısı)
 │   └── setup.sh             # apt paketleri + sanal ortam kurulumu
 ├── topology/
 │   └── topology.py
@@ -94,7 +94,7 @@ Low_Rate_DDOS_Detect/
 
 Kural: `features.py` hem eğitimde hem canlı kontrolcüde kullanılan tek kaynak olmalı. Öznitelikler iki yerde ayrı ayrı yazılırsa eğitim ile canlı tahmin birbirinden sapar.
 
-Python ortamları: Mininet topolojisi ve saldırı betikleri `sudo` ile sistem Python'unda çalışır (Scapy için `python3-scapy` apt paketi). os-ken kontrolcüsü ve ML kodu `~/Low_Rate_DDOS_Detect/.venv` sanal ortamında çalışır. İkisi de Python 3.10'dur.
+Python ortamları: Mininet topolojisi ve saldırı betikleri `sudo` ile sistem Python'unda çalışır (Scapy için `python3-scapy` apt paketi). Bu sistem Python'u Ubuntu 22.04'ün kendi Python 3.10'udur. Ryu kontrolcüsü ve ML kodu ise `~/Low_Rate_DDOS_Detect/.venv` içindeki Python 3.9 sanal ortamında çalışır. İki ortam birbirinden bağımsızdır; kontrolcü ile Mininet arasındaki iletişim yalnızca OpenFlow (TCP 6653) üzerindendir.
 
 Dal yapısı: `main` her zaman çalışır; her modül için `feature/topology`, `feature/telemetry`, `feature/ml` dalları açılır ve Pull Request ile birleştirilir.
 
@@ -109,7 +109,7 @@ Hafta numaraları öneri formundaki 10 haftalık takvimle eşleşir.
 1. Kaynakçadaki beş makaleyi okuyun ve her biri için yarım sayfalık not çıkarın: hangi öznitelikleri kullanmışlar, hangi modeli, hangi sorgu periyodunu, hangi sonucu almışlar. Özellikle Braga ve diğerleri (2010) altı öznitelikli SOM yaklaşımını ve InSDN makalesinin öznitelik listesini inceleyin.
 2. Düşük oranlı saldırı literatürüne en az bir kaynak ekleyin (örnek: Kuzmanovic ve Knightly, 2003, "Low-rate TCP-targeted DoS attacks", yani Shrew saldırısı). Mevcut kaynakçada düşük oranlı saldırıyı doğrudan anlatan bir makale yok.
 3. OpenFlow 1.3 spesifikasyonunda şu mesajları inceleyin: `OFPFlowStatsRequest/Reply`, `OFPFlowMod`, `OFPFlowRemoved`, `OFPPacketIn`, `OFPTableStatsRequest`, `OFPMatch` alanları.
-4. Mimari diyagramı çizin: Mininet (hostlar, TCAM sınırlı OVS) → OpenFlow kanalı → os-ken [anahtarlama, istatistik toplayıcı, öznitelik çıkarıcı, dedektör (eşik / ML), engelleyici] → CSV/log.
+4. Mimari diyagramı çizin: Mininet (hostlar, TCAM sınırlı OVS) → OpenFlow kanalı → Ryu [anahtarlama, istatistik toplayıcı, öznitelik çıkarıcı, dedektör (eşik / ML), engelleyici] → CSV/log.
 5. Öznitelik listesini kesinleştirin (Adım 5'teki tablo).
 
 **Çıktı:** `docs/mimari.png`, `docs/oznitelik_listesi.md`, literatür notları.
@@ -124,15 +124,19 @@ Ayrıntılı kurulum: [docs/ortam_kurulumu.md](docs/ortam_kurulumu.md).
    sudo apt update
    sudo apt install -y mininet openvswitch-switch hping3 iperf3 tshark git python3-pip python3-venv python3-scapy curl
    ```
-3. Kontrolcü ve ML sanal ortamı (depo klasöründe):
+3. Kontrolcü ve ML için Python 3.9 sanal ortamı (depo klasöründe; ayrıntılar ve yedek yol kurulum rehberinde):
    ```bash
-   python3 -m venv .venv
+   sudo add-apt-repository -y ppa:deadsnakes/ppa
+   sudo apt install -y python3.9 python3.9-venv python3.9-dev
+   python3.9 -m venv .venv
    source .venv/bin/activate
-   pip install os-ken scikit-learn xgboost pandas numpy matplotlib seaborn joblib psutil jupyter
+   pip install --upgrade pip wheel "setuptools==67.6.1"
+   pip install --no-build-isolation ryu==4.34 eventlet==0.30.2
+   pip install scikit-learn xgboost pandas numpy matplotlib seaborn joblib psutil jupyter
    pip freeze > env/requirements.txt
    ```
-   PyTorch yalnızca MLP karşılaştırması yapılacaksa eklenir.
-4. Ortamı doğrulayın. Bir terminalde `osken-manager os_ken.app.simple_switch_13`, diğerinde `sudo mn --topo tree,depth=2,fanout=3 --controller=remote,ip=127.0.0.1,port=6653 --switch ovsk,protocols=OpenFlow13` → `pingall` %0 kayıp.
+   Eski setuptools ve `--no-build-isolation`, Ryu'nun yeni setuptools sürümleriyle kurulamaması sorununu önler. `eventlet==0.30.2` sabittir; yeni eventlet sürümleri Ryu'yu bozar. ML kütüphanelerinde pip, Python 3.9'u destekleyen en yeni sürümleri kendisi seçer. Çalışan sürüm seti `pip freeze` ile kaydedilir ve ekip bunu kullanır. PyTorch yalnızca MLP karşılaştırması yapılacaksa eklenir.
+4. Ortamı doğrulayın. Bir terminalde `ryu-manager ryu.app.simple_switch_13`, diğerinde `sudo mn --topo tree,depth=2,fanout=3 --controller=remote,ip=127.0.0.1,port=6653 --switch ovsk,protocols=OpenFlow13` → `pingall` %0 kayıp.
 5. `env/setup.sh` yazın: apt paketleri, sanal ortam ve `pip install -r env/requirements.txt`. Herkes ortamı bu betikle kurar; sürümler sabit kalır.
 6. Depoya klasör iskeletini, `.gitignore`'u (veri, model, `__pycache__`, `.venv`) ve satır sonlarını sabitleyen `.gitattributes`'u (`* text=auto eol=lf`) ekleyin.
 
@@ -177,7 +181,7 @@ Ayrıntılı kurulum: [docs/ortam_kurulumu.md](docs/ortam_kurulumu.md).
 
 ### Adım 5 — İstatistik toplama, öznitelik çıkarımı ve uçtan uca iskelet (5. hafta)
 
-1. `stats_collector.py`: `EventOFPStateChange` ile bağlanan datapath'leri izleyin, `os_ken.lib.hub.spawn` ile her T = 3 s'de bir tüm anahtarlayıcılara `OFPFlowStatsRequest` gönderin, `EventOFPFlowStatsReply` olayını işleyin.
+1. `stats_collector.py`: `EventOFPStateChange` ile bağlanan datapath'leri izleyin, `ryu.lib.hub.spawn` ile her T = 3 s'de bir tüm anahtarlayıcılara `OFPFlowStatsRequest` gönderin, `EventOFPFlowStatsReply` olayını işleyin.
 2. `EventOFPFlowRemoved` olayını **ayrıca ve anında** işleyin: silinen akışın son sayaçlarından bir satır üretip karar fonksiyonuna verin (karar 6).
 3. PacketIn sayısını anahtarlayıcı başına sayın; her periyotta hız olarak öznitelik setine ekleyin.
 4. Her akışı anahtarlayıcı kimliği ve eşleme alanlarıyla tanımlayın, bir önceki okumayı bellekte tutun. Öznitelikler:
@@ -236,7 +240,7 @@ Ayrıntılı kurulum: [docs/ortam_kurulumu.md](docs/ortam_kurulumu.md).
 
 ### Adım 8 — Kontrolcü entegrasyonu ve otomatik engelleme (8. hafta)
 
-1. `sdn_ips_controller.py`: `base_switch`, `stats_collector` ve `detectors`'ı birleştiren tek bir os-ken uygulaması yazın. Dedektör komut satırından seçilsin (`ml`, `threshold_volume`, `threshold_flow`, `none`). Model başlangıçta bir kez yüklensin.
+1. `sdn_ips_controller.py`: `base_switch`, `stats_collector` ve `detectors`'ı birleştiren tek bir Ryu uygulaması yazın. Dedektör komut satırından seçilsin (`ml`, `threshold_volume`, `threshold_flow`, `none`). Model başlangıçta bir kez yüklensin.
 2. Her istatistik yanıtında ve her FlowRemoved olayında: öznitelik çıkar (`features.py`) → toplu tahmin (tüm akışlar tek `predict` çağrısında) → karar.
 3. **Engelleme onayı:** Bir kaynak, son 30 s içinde en az 2 saldırı tespiti alınca engellenir (karar 8). Bu değerler parametre olsun; Adım 9'da latency ve yanlış pozitif dengesine göre ayarlanır.
 4. **Engelleme kuralı:**
@@ -288,7 +292,8 @@ Ayrıntılı kurulum: [docs/ortam_kurulumu.md](docs/ortam_kurulumu.md).
 
 | Risk | Belirti | Önlem |
 |---|---|---|
-| os-ken'de beklenmedik uyumsuzluk | Ryu örneği çalışmıyor, eksik modül | `ryu` → `os_ken` dönüşümünü kontrol etme; çözülmezse Python 3.8 ortamında Ryu (yedek plan) |
+| Ryu kurulumu veya açılışı başarısız | `pip install ryu` derleme hatası, `ryu-manager` açılırken import hatası | Eski setuptools + `--no-build-isolation`, `eventlet==0.30.2`; çalışan sürüm setini `requirements.txt`'ye sabitleme ve ekipte yalnızca onu kullanma |
+| Python 3.9 bulunamıyor | deadsnakes PPA'da paket yok | `uv` ile Python 3.9 kurulumu (kurulum rehberindeki yedek yol) |
 | Model kontrolcüde açılmıyor | `joblib.load` sürüm uyarısı veya hatası | Eğitim ve kontrolcü aynı `.venv`'de; `requirements.txt` sabit |
 | Tablo şişirme etkisiz | Kural sayısı artıyor ama meşru trafik etkilenmiyor | `flow_limit` ayarını kontrol etme; 5'li eşlemenin aktif olduğunu `dump-flows` ile doğrulama |
 | Kısa akışlar sorguda görünmüyor | SYN darbesi verisi neredeyse boş | `OFPFF_SEND_FLOW_REM` + `EventOFPFlowRemoved` anında işleme |
@@ -303,7 +308,7 @@ Ayrıntılı kurulum: [docs/ortam_kurulumu.md](docs/ortam_kurulumu.md).
 ## 6. Haftalık kontrol listesi
 
 - [ ] **H1** Literatür notları, mimari diyagram, öznitelik listesi
-- [ ] **H2** Ubuntu VM, Mininet, OVS, os-ken çalışıyor; `setup.sh`, `requirements.txt`, depo iskeleti hazır
+- [ ] **H2** Ubuntu VM, Mininet, OVS, Ryu (Python 3.9) çalışıyor; `setup.sh`, `requirements.txt`, depo iskeleti hazır
 - [ ] **H3** `topology.py` (TCAM sınırı dahil) ve 5'li eşlemeyle kural yazan `base_switch.py`; `pingall` başarılı
 - [ ] **H4** Meşru trafik, dört düşük oranlı saldırı ve volumetrik kontrol saldırısı; `attack_log.csv` yazılıyor; savunmasız etki ölçüldü
 - [ ] **H5** `stats_collector.py` (FlowRemoved dahil) ve `features.py`; ham CSV toplandı ve etiketlendi; eşik dedektörlü uçtan uca iskelet çalışıyor
