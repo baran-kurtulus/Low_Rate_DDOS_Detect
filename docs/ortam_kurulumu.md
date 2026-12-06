@@ -206,6 +206,51 @@ sudo mn -c
 
 ---
 
+## Sanal makineyi kapatma ve açma
+
+Boşta duran sanal makine işlemciyi neredeyse hiç kullanmaz; asıl tüketim ayrılan RAM'dir (4 GB). Masaüstünde 16 GB veya daha fazla RAM varsa, oyun gibi ağır işler sırasında bile açık bırakmak çoğu zaman fark yaratmaz. Kapatmak gerekirse:
+
+**Askıya alma (önerilen).** Sanal makinenin o anki hâli diske kaydedilir, RAM ve işlemci boşalır. Geri açınca kaldığı yerden devam eder; açık terminaller ve süreçler yerinde durur.
+
+```powershell
+Save-VM sdn-vm
+```
+```powershell
+Start-VM sdn-vm
+```
+
+**Tamamen kapatma.** Ubuntu düzgün şekilde kapanır; geri açılış 20–30 saniye sürer. Açmak için yine `Start-VM sdn-vm`.
+
+```powershell
+Stop-VM sdn-vm
+```
+
+Durumu görmek için `Get-VM sdn-vm`. Aynı işlemler **Hyper-V Yöneticisi**'nde `sdn-vm`'e sağ tıklayıp **Kaydet**, **Kapat** veya **Başlat** ile de yapılabilir.
+
+### Kolaylaştırmak için
+
+- **Yönetici yetkisi olmadan çalıştırmak:** Kendinizi bir kez Hyper-V yöneticileri grubuna ekleyin (yönetici PowerShell'de çalıştırın, sonra Windows oturumunu kapatıp açın). Bundan sonra yukarıdaki komutlar normal PowerShell'de çalışır.
+  ```powershell
+  Add-LocalGroupMember -Group "Hyper-V Administrators" -Member $env:USERNAME
+  ```
+- **Masaüstü kısayolu:** "VM Kaydet" ve "VM Başlat" adıyla iki kısayol oluşturup hedef olarak şunları yazın:
+  ```
+  powershell -NoProfile -Command "Save-VM sdn-vm"
+  powershell -NoProfile -Command "Start-VM sdn-vm"
+  ```
+- **Otomatik başlatmayı kapatmak:** Bilgisayar açılınca sanal makinenin kendiliğinden başlamasını istemiyorsanız:
+  ```powershell
+  Set-VM sdn-vm -AutomaticStartAction Nothing
+  ```
+
+### Dikkat edilecekler
+
+- **Kapatmadan önce:** Çalışan bir deney varsa bitmesini bekleyin. Tamamen kapatacaksanız önce `sudo mn -c` çalıştırın ve değişikliklerinizi commit edip push edin. Askıya alma bunları gerektirmez, ama push edilmemiş iş başka bilgisayardan görünmez.
+- **Sanal makine kapalıyken uzaktan bağlanılamaz.** VS Code "Could not establish connection" hatası verir. Dışarıdan çalışacaksanız sanal makineyi açık bırakın.
+- **Hyper-V ve oyunlar:** Hyper-V açıkken Windows hafif bir sanallaştırma katmanı üzerinde çalışır. Çoğu oyunda fark hissedilmez, ama bazı hile önleme yazılımları sanallaştırma açıkken sorun çıkarabilir. Böyle bir hata alırsanız sanal makineyi kapatmak yetmez; Hyper-V'nin kendisini devre dışı bırakmak gerekir.
+
+---
+
 ## Ek: Ana makine Mac ise
 
 Mac'te Hyper-V yok; Adım 1–4 yerine şunu yapın, Adım 5'ten itibaren her şey aynıdır.
