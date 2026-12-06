@@ -42,7 +42,7 @@ source .venv/bin/activate && ryu-manager controller/sdn_ips_controller.py
 ## Depo yapısı
 
 ```
-env/         kurulum betikleri, Dockerfile, requirements.txt
+env/         kurulum betiği (setup.sh), requirements.txt
 topology/    Mininet topolojisi
 traffic/     meşru trafik ve saldırı üreticileri, senaryolar
 controller/  Ryu uygulamaları (anahtarlama, istatistik, öznitelik, dedektörler, IPS)
@@ -73,7 +73,8 @@ docs/        rapor, sunum, diyagramlar
 - DROP kuralı akış bazlıdır: `OFPMatch(eth_type=0x0800, ipv4_src=..., ip_proto=...)`, boş eylem listesi, `priority=100`, `hard_timeout` ile. Port kapatma yapılmaz.
 - Normal kuralların önceliği 1–10 aralığında kalır.
 - Onay kuralı: bir kaynak son 30 s içinde en az 2 tespit alınca engellenir (art arda pencere kuralı darbeli saldırıyı kaçırır). Değerler parametredir.
-- Engelleme sonrası saldırganın mevcut kuralları `OFPFC_DELETE` ile silinir.
+- Sıralama: önce saldırganın mevcut kuralları `OFPFC_DELETE` ile silinir, sonra DROP kuralı yazılır. Tablo `flow_limit`'e dayanmışsa (tablo şişirme) DROP kuralı aksi hâlde reddedilir. Engellenen kaynak için yeni yönlendirme kuralı yazılmaz.
+- DROP kurallarının (priority 100) `FlowRemoved` olayları öznitelik verisi değildir; telemetriye katılmaz.
 - Kurban sunucu beyaz listededir; aynı kural için tekrar FlowMod gönderilmez.
 - Dedektörler `controller/detectors.py` içinde ortak `predict` arayüzüyle durur: hacim eşiği, akış eşiği, ML. Karşılaştırma deneyleri bu üçüyle yapılır.
 - Saldırganlar gerçek IP'lerini kullanır; IP sahteciliği ana kapsamda yok.

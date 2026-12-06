@@ -137,7 +137,7 @@ Ayrıntılı kurulum: [docs/ortam_kurulumu.md](docs/ortam_kurulumu.md).
    ```
    Eski setuptools ve `--no-build-isolation`, Ryu'nun yeni setuptools sürümleriyle kurulamaması sorununu önler. `eventlet==0.30.2` sabittir; yeni eventlet sürümleri Ryu'yu bozar. ML kütüphanelerinde pip, Python 3.9'u destekleyen en yeni sürümleri kendisi seçer. Çalışan sürüm seti `pip freeze` ile kaydedilir ve ekip bunu kullanır. PyTorch yalnızca MLP karşılaştırması yapılacaksa eklenir.
 4. Ortamı doğrulayın. Bir terminalde `ryu-manager ryu.app.simple_switch_13`, diğerinde `sudo mn --topo tree,depth=2,fanout=3 --controller=remote,ip=127.0.0.1,port=6653 --switch ovsk,protocols=OpenFlow13` → `pingall` %0 kayıp.
-5. `env/setup.sh` yazın: apt paketleri, sanal ortam ve `pip install -r env/requirements.txt`. Herkes ortamı bu betikle kurar; sürümler sabit kalır.
+5. `env/setup.sh` yazın: apt paketleri, deadsnakes'ten Python 3.9, `.venv` oluşturma, `setuptools==67.6.1` ve `pip install --no-build-isolation -r env/requirements.txt`. Herkes ortamı bu betikle kurar; sürümler sabit kalır.
 6. Depoya klasör iskeletini, `.gitignore`'u (veri, model, `__pycache__`, `.venv`) ve satır sonlarını sabitleyen `.gitattributes`'u (`* text=auto eol=lf`) ekleyin.
 
 **Çıktı:** Çalışan test ortamı, kurulum betikleri, depo iskeleti.
@@ -252,7 +252,7 @@ Ayrıntılı kurulum: [docs/ortam_kurulumu.md](docs/ortam_kurulumu.md).
    ```
    Kuralı saldırganın bağlı olduğu kenar anahtarlayıcıya (öğrenilen IP → dpid eşleşmesinden) yazın; tüm anahtarlayıcılara yazmak isteğe bağlı. Normal kuralların önceliği 1–10 aralığında kalır.
 5. Aynı kural için tekrar FlowMod göndermemek üzere engellenenler listesi tutun. Kurban sunucu ve kontrolcü için beyaz liste ekleyin. `hard_timeout` dolunca saldırı sürüyorsa kural yeniden yazılır.
-6. **Tablo boşaltma:** Engelleme sonrası o kaynağın mevcut kurallarını `OFPFC_DELETE` ile silin. Tablo şişirmede asıl iyileşme budur: DROP yeni girişi durdurur, silme tabloyu boşaltır.
+6. **Sıralama: önce sil, sonra DROP yaz.** Tablo şişirme saldırısında tablo `flow_limit`'e dayanmış olur ve `overflow_policy=refuse` nedeniyle DROP kuralı da reddedilir. Bu yüzden aynı işleyici içinde önce o kaynağın mevcut kurallarını `OFPFC_DELETE` (eşleme: `ipv4_src`) ile silin, ardından DROP kuralını yazın. OVS aynı bağlantıdaki mesajları sırayla işler; Ryu da işleyiciyi bölmeden çalıştırdığı için arada başka kural girmez. Engellenen bir kaynak için PacketIn geldiğinde yeni yönlendirme kuralı yazmayın. Kontrolcüye `OFPT_ERROR` (tablo dolu) gelirse loglayın; bu, saldırının etkisini gösteren bir ölçümdür.
 7. Her olayı zaman damgasıyla loglayın: ilk tespit zamanı, kural yazılma zamanı, kaynak IP, protokol, dedektör, model güven skoru.
 8. **İsteğe bağlı, IP source guard:** Kaynak IP'si o portta öğrenilen IP'yle uyuşmayan paketleri `in_port + eth_src` ile engelleyin (karar 9).
 

@@ -213,7 +213,7 @@ VS Code'da **File → Open Folder** ile `~/Low_Rate_DDOS_Detect` klasörünü a�
 
 ## Adım 11 — Python 3.9 sanal ortamı (Ryu ve ML)
 
-Kontrolcü (Ryu) ve makine öğrenmesi kodu depo kökündeki `.venv` ortamında, **Python 3.9** ile çalışır. Ryu artık güncellenmiyor ve Ubuntu 22.04'ün kendi Python'u (3.10) ile sorun çıkarıyor; bu yüzden ayrı bir Python 3.9 kurulur. Mininet topolojisi ve saldırı betikleri ise `sudo` ile sistemin kendi Python'unda çalışır; onlar için Adım 6'daki apt paketleri yeterli.
+Kontrolcü (Ryu) ve makine öğrenmesi kodu depo kökündeki `.venv` ortamında, **Python 3.9** ile çalışır. Ryu artık güncellenmiyor ve yeni Python sürümleriyle sorun çıkarabiliyor; bu yüzden Ryu ile en çok denenmiş sürümlerden biri olan Python 3.9 ayrıca kurulur. Mininet topolojisi ve saldırı betikleri ise `sudo` ile sistemin kendi Python'unda çalışır; onlar için Adım 6'daki apt paketleri yeterli.
 
 **1. Python 3.9'u kurun** (deadsnakes PPA'sından):
 
