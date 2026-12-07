@@ -221,3 +221,16 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# --- Proje kuralları (CLAUDE.md > Git) ---
+# Ham ve işlenmiş veri commit edilmez; klasörler .gitkeep ile korunur
+data/raw/*
+data/processed/*
+!data/raw/.gitkeep
+!data/processed/.gitkeep
+# Paket yakalamaları
+*.pcap
+*.pcapng
+# Eğitilmiş modeller (teslimdeki örnek model gerekirse `git add -f` ile eklenir)
+ml/models/*
+!ml/models/.gitkeep

@@ -1,12 +1,12 @@
 # Geliştirme Ortamı Kurulumu
 
-Mininet ve Open vSwitch Linux çekirdeği gerektirir; Windows'ta da macOS'ta da doğrudan çalışmaz. Bu yüzden projede herkes **Ubuntu 22.04 sanal makinesi** kullanır ve ona kendi bilgisayarından SSH ile bağlanır.
+Mininet ve Open vSwitch Linux çekirdeği gerektirir; Windows'ta da macOS'ta da doğrudan çalışmaz. Bu yüzden projede herkes **Ubuntu 26.04 LTS sanal makinesi** kullanır ve ona kendi bilgisayarından SSH ile bağlanır.
 
 Bu rehber, sanal makinenin her zaman açık duran bir **Windows masaüstünde** (Hyper-V ile) çalıştığı ve hem o masaüstünden hem de başka bir bilgisayardan (ör. Mac dizüstü) bağlanıldığı kurulumu anlatır. Ana bilgisayarı Mac olanlar için bkz. [Ek: Ana makine Mac ise](#ek-ana-makine-mac-ise).
 
 ```
 Dizüstü (Mac/Win) ─┐
-                   ├── Tailscale (özel ağ) ──► Windows masaüstü ─► Hyper-V ─► Ubuntu 22.04 (sdn-vm)
+                   ├── Tailscale (özel ağ) ──► Windows masaüstü ─► Hyper-V ─► Ubuntu 26.04 (sdn-vm)
 Masaüstü (Win) ────┘                                                         Mininet, OVS, Ryu, Claude Code, proje deposu
 ```
 
@@ -46,7 +46,7 @@ Bilgisayarı yeniden başlatın. Hata alırsanız BIOS'ta sanallaştırmanın (I
 
 **Nerede:** Windows'ta tarayıcı
 
-ubuntu.com/download/server adresinden **Ubuntu Server 22.04 LTS** sürümünü indirin (dosya adı `ubuntu-22.04.x-live-server-amd64.iso` biçimindedir). Masaüstü sürümü değil, Server sürümü olmalı. 24.04 değil, 22.04 olmalı; projedeki tüm komutlar 22.04'e göre yazıldı.
+ubuntu.com/download/server adresinden **Ubuntu Server 26.04 LTS** sürümünü indirin (dosya adı `ubuntu-26.04.x-live-server-amd64.iso` biçimindedir). Masaüstü sürümü değil, Server sürümü olmalı. Projedeki komutlar 26.04 üzerinde denendi (Mininet 2.3.0, Open vSwitch 3.7.1, sistem Python'u 3.14); ekipteki herkes aynı sürümü kurmalı ki ortamlar aynı olsun.
 
 ## Adım 3 — Sanal makineyi oluşturun
 
@@ -54,7 +54,7 @@ ubuntu.com/download/server adresinden **Ubuntu Server 22.04 LTS** sürümünü i
 
 **Nerede:** Windows PowerShell (yönetici)
 ```powershell
-$iso = "$env:USERPROFILE\Downloads\ubuntu-22.04.5-live-server-amd64.iso"
+$iso = "$env:USERPROFILE\Downloads\ubuntu-26.04.1-live-server-amd64.iso"
 New-Item -ItemType Directory -Force C:\HyperV | Out-Null
 New-VM -Name sdn-vm -Generation 2 -MemoryStartupBytes 4GB -NewVHDPath C:\HyperV\sdn-vm.vhdx -NewVHDSizeBytes 40GB -SwitchName "Default Switch"
 Set-VMProcessor sdn-vm -Count 2
@@ -553,10 +553,10 @@ Mac'te Hyper-V yok; Adım 1–5 yerine şunu yapın.
   **Nerede:** Mac Terminal
   ```bash
   brew install --cask multipass
-  multipass launch 22.04 --name sdn-vm --cpus 2 --memory 4G --disk 40G
+  multipass launch 26.04 --name sdn-vm --cpus 2 --memory 4G --disk 40G
   multipass shell sdn-vm
   ```
-  Son komut sizi sanal makinenin içine götürür (satır başı `ubuntu@sdn-vm:~$`). Mininet'in hazır sanal makine imajı yalnızca x86 içindir, M serisinde açılmaz; paketleri Adım 6'daki gibi apt ile kurun. VirtualBox'ın Apple Silicon desteği zayıf olduğundan önerilmez. Arayüz istenirse UTM veya VMware Fusion ile Ubuntu Server 22.04 ARM64 kurulabilir; o durumda Adım 4'ten itibaren rehber aynen geçerlidir.
+  Son komut sizi sanal makinenin içine götürür (satır başı `ubuntu@sdn-vm:~$`). Mininet'in hazır sanal makine imajı yalnızca x86 içindir, M serisinde açılmaz; paketleri Adım 6'daki gibi apt ile kurun. VirtualBox'ın Apple Silicon desteği zayıf olduğundan önerilmez. Arayüz istenirse UTM veya VMware Fusion ile Ubuntu Server 26.04 ARM64 kurulabilir; o durumda Adım 4'ten itibaren rehber aynen geçerlidir.
 - **Intel Mac:** Multipass, VirtualBox veya VMware Fusion sorunsuz çalışır.
 
 Multipass'e özgü farklar:
