@@ -32,7 +32,7 @@ Kapsam dışı: derin paket incelemesi (DPI), çoklu kontrolcü, fiziksel anahta
 ### Sık kullanılan komutlar
 
 ```bash
-sudo mn -c                                   # çöken Mininet oturumundan sonra temizlik (her deneyden önce de çalıştır)
+sudo mn -c                                   # temizlik; açık ryu-manager'ı da öldürür, bu yüzden Ryu'yu başlatmadan ÖNCE çalıştır
 sudo mn --topo tree,depth=2,fanout=3 --controller=remote,ip=127.0.0.1,port=6653 --switch ovsk,protocols=OpenFlow13
                                              # kontrolcüsüz `mn` kullanma: ovs-testcontroller bilerek kurulu değil (6653 ile çakışır)
 sudo ovs-ofctl -O OpenFlow13 dump-flows s1   # anahtarlayıcı kurallarını görme

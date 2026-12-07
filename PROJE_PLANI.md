@@ -130,14 +130,14 @@ Ayrıntılı kurulum: [docs/ortam_kurulumu.md](docs/ortam_kurulumu.md).
    sudo apt install -y python3.9 python3.9-venv python3.9-dev
    python3.9 -m venv .venv
    source .venv/bin/activate
-   pip install --upgrade pip wheel "setuptools==67.6.1"
+   pip install --upgrade pip wheel pbr "setuptools==67.6.1"
    pip install --no-build-isolation ryu==4.34 eventlet==0.30.2
    pip install scikit-learn xgboost pandas numpy matplotlib seaborn joblib psutil jupyter
    pip freeze > env/requirements.txt
    ```
    Eski setuptools ve `--no-build-isolation`, Ryu'nun yeni setuptools sürümleriyle kurulamaması sorununu önler. `eventlet==0.30.2` sabittir; yeni eventlet sürümleri Ryu'yu bozar. ML kütüphanelerinde pip, Python 3.9'u destekleyen en yeni sürümleri kendisi seçer. Çalışan sürüm seti `pip freeze` ile kaydedilir ve ekip bunu kullanır. PyTorch yalnızca MLP karşılaştırması yapılacaksa eklenir.
 4. Ortamı doğrulayın. Bir terminalde `ryu-manager ryu.app.simple_switch_13`, diğerinde `sudo mn --topo tree,depth=2,fanout=3 --controller=remote,ip=127.0.0.1,port=6653 --switch ovsk,protocols=OpenFlow13` → `pingall` %0 kayıp.
-5. `env/setup.sh` yazın: apt paketleri, deadsnakes'ten Python 3.9, `.venv` oluşturma, `setuptools==67.6.1` ve `pip install --no-build-isolation -r env/requirements.txt`. Herkes ortamı bu betikle kurar; sürümler sabit kalır.
+5. `env/setup.sh` yazın: apt paketleri, deadsnakes'ten Python 3.9, `.venv` oluşturma, `pbr` ve `setuptools==67.6.1` kurulumu, ardından `pip install --no-build-isolation -r env/requirements.txt`. Herkes ortamı bu betikle kurar; sürümler sabit kalır.
 6. Depoya klasör iskeletini, `.gitignore`'u (veri, model, `__pycache__`, `.venv`) ve satır sonlarını sabitleyen `.gitattributes`'u (`* text=auto eol=lf`) ekleyin.
 
 **Çıktı:** Çalışan test ortamı, kurulum betikleri, depo iskeleti.
@@ -260,7 +260,7 @@ Ayrıntılı kurulum: [docs/ortam_kurulumu.md](docs/ortam_kurulumu.md).
 
 ### Adım 9 — Uçtan uca testler ve ölçümler (9. hafta)
 
-1. `run_experiment.sh`: `sudo mn -c` → topolojiyi kur → kontrolcüyü seçilen dedektörle başlat → meşru trafiği başlat → 60 s bekle → saldırıyı başlat → 120 s sürdür → durdur → logları topla. Her senaryo × dedektör kombinasyonunu en az 5 kez koşturun ve ortalama ile standart sapmayı raporlayın.
+1. `run_experiment.sh`: `sudo mn -c` → kontrolcüyü seçilen dedektörle başlat → topolojiyi kur → meşru trafiği başlat → 60 s bekle → saldırıyı başlat → 120 s sürdür → durdur → logları topla. Sıra önemli: `sudo mn -c` açık `ryu-manager`'ı da öldürür, bu yüzden kontrolcüden önce çalışmalı; kontrolcü de topolojiden önce açık olmalı ki anahtarlayıcılar bağlanınca ilk kuralları alabilsin. Her senaryo × dedektör kombinasyonunu en az 5 kez koşturun ve ortalama ile standart sapmayı raporlayın.
 2. **Ölçümler:**
    - **Mitigation latency:** `kural_yazılma_zamanı − attack_log'daki başlangıç zamanı`. Her şey aynı makinede çalıştığı için saatler senkron.
    - **Canlı tespit F1:** Engellenen ve engellenmeyen kaynaklar, saldırgan ve meşru listeleriyle karşılaştırılarak hesaplanır.
