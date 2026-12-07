@@ -153,7 +153,7 @@ activemq-data/
 .env
 .envrc
 .venv
-env/
+# env/ bu projede kurulum betikleri ve requirements.txt klasörüdür; Git'e girmeli
 venv/
 ENV/
 env.bak/

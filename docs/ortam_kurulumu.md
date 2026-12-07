@@ -374,8 +374,15 @@ Neden bu sürümler:
 
 **Nerede:** Sanal makine, `.venv` etkin, depo klasöründe
 ```bash
+mkdir -p env
 pip freeze > env/requirements.txt
+head -20 env/requirements.txt
+git add env/requirements.txt
+git commit -m "Çalışan Ryu ve ML sürüm seti eklendi"
+git push
 ```
+
+`head` çıktısında `ryu==4.34` ve `eventlet==0.30.2` satırlarını görmelisiniz.
 
 **Nerede:** VS Code (Remote-SSH penceresi). `Ctrl+Shift+P` → **Python: Select Interpreter** → `.venv` seçin ki editör ve terminal bu ortamı kullansın. `source .venv/bin/activate` her yeni terminalde gereklidir; VS Code yorumlayıcıyı seçtiyseniz bunu kendisi yapar.
 
