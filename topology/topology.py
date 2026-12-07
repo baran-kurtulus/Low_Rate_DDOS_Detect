@@ -51,8 +51,9 @@ DEFAULT_FLOW_LIMIT = 1000
 class LowRateTopo(Topo):
     """s1 çekirdek; s2, s3, s4 kenar. Hostlar roles.HOSTS'a göre bağlanır."""
 
-    def build(self, bw=roles.LINK_BW_MBIT, delay=roles.LINK_DELAY):
-        link_opts = {"bw": bw, "delay": delay}
+    def build(self, bw=roles.LINK_BW_MBIT, delay=roles.LINK_DELAY,
+              max_queue=roles.LINK_MAX_QUEUE):
+        link_opts = {"bw": bw, "delay": delay, "max_queue_size": max_queue}
         switches = {}
         for name, dpid in roles.SWITCH_DPIDS.items():
             switches[name] = self.addSwitch(

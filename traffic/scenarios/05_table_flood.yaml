@@ -1,0 +1,17 @@
+name: table_flood
+description: Meşru trafik + h9'dan OpenFlow tablo şişirme (sabit kaynak, değişen hedef port).
+duration: 180
+flow_limit: 1000
+warmup: 60
+legit:
+  clients: [h3, h4, h5, h7, h8]
+  targets: [h1, h2]
+probe:
+  client: h7            # h9 ile aynı anahtarlayıcıda (s4)
+  target: h1
+attacks:
+  - host: h9
+    type: table-flood
+    start: 60
+    duration: 120
+    params: {rate: 300, ports: 65000}

@@ -234,3 +234,7 @@ data/processed/*
 # Eğitilmiş modeller (teslimdeki örnek model gerekirse `git add -f` ile eklenir)
 ml/models/*
 !ml/models/.gitkeep
+
+# Deney koşularının ham çıktıları (yeniden üretilebilir); yalnızca düzenli
+# sonuçlar (grafik, özet tablo) ve .gitkeep izlenir.
+experiments/results/*.txt

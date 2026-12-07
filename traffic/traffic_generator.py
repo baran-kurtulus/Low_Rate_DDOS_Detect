@@ -1,0 +1,198 @@
+#!/usr/bin/env python3
+"""Meşru trafik üreticisi ve kurban/sunucu hizmetleri.
+
+Tek bir Mininet host'unun namespace'inde çalışır; deney koşucusu her host için
+ayrı başlatır. Sistem Python'u (3.14) ile koşar, Scapy/Ryu import etmez;
+curl, iperf3 ve ping'i alt süreç olarak çağırır.
+
+İki kip:
+
+  server  Kurban (h1) ve ikinci sunucu (h2) üzerinde çalışır. HTTP, iperf3 ve
+          UDP hizmetlerini açar ve istek bekler:
+              python3 traffic/traffic_generator.py server
+          (Arka planda bırakmak için host.cmd'de '&' ile başlatın.)
+
+  client  Meşru istemciler (h3,h4,h5,h7,h8) üzerinde çalışır. Rastgele
+          aralıklarla hedeflere HTTP, iperf3 ve ping trafiği üretir:
+              python3 traffic/traffic_generator.py client \\
+                  --targets 10.0.0.1,10.0.0.2 --duration 120
+
+Trafik çeşitli ve rastgele olmalı (PROJE_PLANI.md Adım 4): aksi hâlde model
+yalnızca "kurbana trafik var mı" sorusunu öğrenir. Bu yüzden istek araları
+üstel dağılımdan (random.expovariate) çekilir, iperf3 süresi ve bant genişliği
+değişkendir, istemci hedefini her turda rastgele seçer.
+"""
+
+import argparse
+import os
+import random
+import signal
+import subprocess
+import sys
+import time
+
+HTTP_PORT = 80
+IPERF_PORT = 5201
+UDP_PORT = 53  # DNS benzeri kısa UDP istekleri için
+WWW_DIR = "/tmp/lowrate_www"
+
+# İstemci davranışı için varsayılan parametreler (saniye, Mbit/s).
+DEFAULTS = dict(
+    http_mean_gap=4.0,       # HTTP istekleri arası ortalama süre
+    iperf_mean_gap=20.0,     # iperf3 oturumları arası ortalama süre
+    iperf_min_dur=3.0,
+    iperf_max_dur=8.0,
+    iperf_min_bw=1.0,        # düşük hızlı meşru UDP de olsun diye küçük
+    iperf_max_bw=6.0,        # bağlantı 10 Mbit/s; tek akış onu doldurmasın
+    ping_interval=1.0,       # sürekli düşük hızlı ICMP (RTT ölçümü de buradan)
+)
+
+
+# --------------------------------------------------------------------- sunucu
+def _make_index():
+    os.makedirs(WWW_DIR, exist_ok=True)
+    # İstemcilerin çekmesi için birkaç farklı boyutta dosya.
+    with open(os.path.join(WWW_DIR, "index.html"), "w") as fh:
+        fh.write("<html><body>low-rate ddos testbed</body></html>\n")
+    with open(os.path.join(WWW_DIR, "data.bin"), "wb") as fh:
+        fh.write(os.urandom(256 * 1024))
+
+
+def run_server():
+    """HTTP, iperf3 ve UDP yankı hizmetlerini açar; sinyal gelene dek bekler."""
+    _make_index()
+    procs = []
+    procs.append(subprocess.Popen(
+        [sys.executable, "-m", "http.server", str(HTTP_PORT)],
+        cwd=WWW_DIR, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+    procs.append(subprocess.Popen(
+        ["iperf3", "-s", "-p", str(IPERF_PORT)],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+    # UDP/53'te gelen paketi geri yollayan basit yankı (socat varsa).
+    if _have("socat"):
+        procs.append(subprocess.Popen(
+            ["socat", "-u", "UDP-RECVFROM:%d,fork" % UDP_PORT, "STDOUT"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+
+    print("server: HTTP:%d iperf3:%d UDP:%d açık" % (HTTP_PORT, IPERF_PORT, UDP_PORT),
+          flush=True)
+    stop = {"flag": False}
+
+    def _handle(_sig, _frame):
+        stop["flag"] = True
+    signal.signal(signal.SIGTERM, _handle)
+    signal.signal(signal.SIGINT, _handle)
+    try:
+        while not stop["flag"]:
+            time.sleep(0.5)
+    finally:
+        for p in procs:
+            p.terminate()
+        for p in procs:
+            try:
+                p.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                p.kill()
+
+
+# -------------------------------------------------------------------- istemci
+def _have(binary):
+    return subprocess.run(["which", binary], stdout=subprocess.DEVNULL,
+                          stderr=subprocess.DEVNULL).returncode == 0
+
+
+def _http_request(target):
+    url = random.choice(["/", "/index.html", "/data.bin"])
+    subprocess.run(
+        ["curl", "-s", "-o", os.devnull, "--max-time", "10",
+         "http://%s:%d%s" % (target, HTTP_PORT, url)],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def _iperf_session(target, cfg):
+    dur = random.uniform(cfg["iperf_min_dur"], cfg["iperf_max_dur"])
+    bw = random.uniform(cfg["iperf_min_bw"], cfg["iperf_max_bw"])
+    use_udp = random.random() < 0.4  # bazen düşük hızlı UDP oturumu
+    cmd = ["iperf3", "-c", target, "-p", str(IPERF_PORT),
+           "-t", "%.1f" % dur]
+    if use_udp:
+        cmd += ["-u", "-b", "%.1fM" % bw]
+    else:
+        cmd += ["-b", "%.1fM" % bw]
+    subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def _ping_loop(targets, interval, deadline):
+    """Her hedefe sürekli, düşük hızlı ping. Ayrı süreçler olarak çalışır."""
+    procs = []
+    remaining = max(1, int(deadline - time.time()))
+    for t in targets:
+        procs.append(subprocess.Popen(
+            ["ping", "-i", str(interval), "-w", str(remaining), t],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+    return procs
+
+
+def run_client(targets, duration, cfg, seed=None):
+    if seed is not None:
+        random.seed(seed)
+    if not _have("iperf3"):
+        print("uyarı: iperf3 bulunamadı, iperf trafiği atlanacak", flush=True)
+    deadline = time.time() + duration
+    pings = _ping_loop(targets, cfg["ping_interval"], deadline)
+    next_http = time.time() + random.expovariate(1.0 / cfg["http_mean_gap"])
+    next_iperf = time.time() + random.expovariate(1.0 / cfg["iperf_mean_gap"])
+    try:
+        while time.time() < deadline:
+            now = time.time()
+            if now >= next_http:
+                _http_request(random.choice(targets))
+                next_http = now + random.expovariate(1.0 / cfg["http_mean_gap"])
+            if now >= next_iperf and _have("iperf3"):
+                _iperf_session(random.choice(targets), cfg)
+                next_iperf = time.time() + random.expovariate(1.0 / cfg["iperf_mean_gap"])
+            time.sleep(0.1)
+    finally:
+        for p in pings:
+            p.terminate()
+    print("client: %gs trafik üretildi, hedefler=%s" % (duration, ",".join(targets)),
+          flush=True)
+
+
+# ------------------------------------------------------------------------ CLI
+def _add_cfg_args(parser):
+    for key, val in DEFAULTS.items():
+        parser.add_argument("--" + key.replace("_", "-"), type=float, default=val)
+
+
+def _cfg_from_args(args):
+    return {key: getattr(args, key) for key in DEFAULTS}
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest="mode", required=True)
+
+    sub.add_parser("server", help="kurban/sunucu hizmetlerini aç")
+
+    c = sub.add_parser("client", help="meşru istemci trafiği üret")
+    c.add_argument("--targets", required=True,
+                   help="virgülle ayrılmış hedef IP listesi")
+    c.add_argument("--duration", type=float, default=120.0)
+    c.add_argument("--seed", type=int, default=None,
+                   help="tekrarlanabilirlik için rastgele tohum")
+    _add_cfg_args(c)
+
+    args = parser.parse_args(argv)
+    if args.mode == "server":
+        run_server()
+    else:
+        targets = [t.strip() for t in args.targets.split(",") if t.strip()]
+        if not targets:
+            parser.error("--targets boş olamaz")
+        run_client(targets, args.duration, _cfg_from_args(args), seed=args.seed)
+
+
+if __name__ == "__main__":
+    main()

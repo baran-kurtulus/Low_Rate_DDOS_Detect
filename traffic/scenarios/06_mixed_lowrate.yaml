@@ -1,0 +1,27 @@
+name: mixed_lowrate
+description: Karışık düşük oranlı saldırı; iki saldırgan, farklı türler eşzamanlı.
+duration: 240
+flow_limit: 1000
+warmup: 60
+legit:
+  clients: [h3, h4, h5, h7, h8]
+  targets: [h1, h2]
+probe:
+  client: h4
+  target: h1
+attacks:
+  - host: h6
+    type: syn-pulse
+    start: 60
+    duration: 120
+    params: {rate: 800, pulse: 0.5, gap: 7, dport: 80}
+  - host: h9
+    type: table-flood
+    start: 120
+    duration: 100
+    params: {rate: 300, ports: 65000}
+  - host: h6
+    type: slow-udp
+    start: 190
+    duration: 40
+    params: {dport: 53, interval_us: 50000}

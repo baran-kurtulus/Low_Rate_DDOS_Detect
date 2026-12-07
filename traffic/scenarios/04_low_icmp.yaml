@@ -1,0 +1,17 @@
+name: low_icmp
+description: Meşru trafik + h6'dan düşük oranlı ICMP.
+duration: 180
+flow_limit: 1000
+warmup: 60
+legit:
+  clients: [h3, h4, h5, h7, h8]
+  targets: [h1, h2]
+probe:
+  client: h4
+  target: h1
+attacks:
+  - host: h6
+    type: low-icmp
+    start: 60
+    duration: 120
+    params: {interval_us: 100000}

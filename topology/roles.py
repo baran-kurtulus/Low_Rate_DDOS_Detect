@@ -14,6 +14,10 @@ ATTACKER = "attacker"
 
 LINK_BW_MBIT = 10
 LINK_DELAY = "5ms"
+# Bağlantı kuyruğu üst sınırı (paket). Sınırsız netem kuyruğu (~1000 paket) tek
+# bir doyuran TCP akışında saniyelerce bufferbloat üretir ve etki ölçümünü
+# anlamsız kılar. ~100 paket, 10 Mbit/s'te ~120 ms üst sınır verir (gerçekçi).
+LINK_MAX_QUEUE = 100
 
 CORE_SWITCH = "s1"
 EDGE_SWITCHES = ("s2", "s3", "s4")

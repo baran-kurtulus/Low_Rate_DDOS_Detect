@@ -313,7 +313,7 @@ Ayrıntılı kurulum: [docs/ortam_kurulumu.md](docs/ortam_kurulumu.md).
 - [ ] **H1** Literatür notları, mimari diyagram, öznitelik listesi
 - [x] **H2** Ubuntu VM, Mininet, OVS, Ryu (Python 3.9) çalışıyor; `setup.sh`, `requirements.txt`, depo iskeleti hazır
 - [x] **H3** `topology.py` (TCAM sınırı dahil) ve 5'li eşlemeyle kural yazan `base_switch.py`; `pingall` başarılı
-- [ ] **H4** Meşru trafik, dört düşük oranlı saldırı ve volumetrik kontrol saldırısı; `attack_log.csv` yazılıyor; savunmasız etki ölçüldü
+- [x] **H4** Meşru trafik, dört düşük oranlı saldırı ve volumetrik kontrol saldırısı; `attack_log.csv` yazılıyor; savunmasız etki ölçüldü
 - [ ] **H5** `stats_collector.py` (FlowRemoved dahil) ve `features.py`; ham CSV toplandı ve etiketlendi; eşik dedektörlü uçtan uca iskelet çalışıyor
 - [ ] **H6** Temiz veri setleri, EDA notebook'u, InSDN ortak öznitelik eşlemesi
 - [ ] **H7** Eşik baseline'ları ve en az 5 model karşılaştırıldı; seçilen model kaydedildi (F1 ≥ %75)

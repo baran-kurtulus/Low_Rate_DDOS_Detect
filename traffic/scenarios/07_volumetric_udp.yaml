@@ -1,0 +1,17 @@
+name: volumetric_udp
+description: Kontrol senaryosu; h9'dan yüksek hızlı UDP (eşik dedektörü de yakalamalı).
+duration: 150
+flow_limit: 1000
+warmup: 60
+legit:
+  clients: [h3, h4, h5, h7, h8]
+  targets: [h1, h2]
+probe:
+  client: h7
+  target: h1
+attacks:
+  - host: h9
+    type: volumetric-udp
+    start: 60
+    duration: 60
+    params: {dport: 53}
