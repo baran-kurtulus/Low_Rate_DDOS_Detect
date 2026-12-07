@@ -94,7 +94,7 @@ Low_Rate_DDOS_Detect/
 
 Kural: `features.py` hem eğitimde hem canlı kontrolcüde kullanılan tek kaynak olmalı. Öznitelikler iki yerde ayrı ayrı yazılırsa eğitim ile canlı tahmin birbirinden sapar.
 
-Python ortamları: Mininet topolojisi ve saldırı betikleri `sudo` ile sistem Python'unda çalışır (Scapy için `python3-scapy` apt paketi). Bu sistem Python'u Ubuntu 22.04'ün kendi Python 3.10'udur. Ryu kontrolcüsü ve ML kodu ise `~/Low_Rate_DDOS_Detect/.venv` içindeki Python 3.9 sanal ortamında çalışır. İki ortam birbirinden bağımsızdır; kontrolcü ile Mininet arasındaki iletişim yalnızca OpenFlow (TCP 6653) üzerindendir.
+Python ortamları: Mininet topolojisi ve saldırı betikleri `sudo` ile sistem Python'unda çalışır (Scapy için `python3-scapy` apt paketi). Bu sistem Python'u Ubuntu 26.04'ün kendi Python 3.14'üdür. Ryu kontrolcüsü ve ML kodu ise `~/Low_Rate_DDOS_Detect/.venv` içindeki Python 3.9 sanal ortamında çalışır. İki ortam birbirinden bağımsızdır; kontrolcü ile Mininet arasındaki iletişim yalnızca OpenFlow (TCP 6653) üzerindendir.
 
 Dal yapısı: `main` her zaman çalışır; her modül için `feature/topology`, `feature/telemetry`, `feature/ml` dalları açılır ve Pull Request ile birleştirilir.
 
@@ -118,7 +118,7 @@ Hafta numaraları öneri formundaki 10 haftalık takvimle eşleşir.
 
 Ayrıntılı kurulum: [docs/ortam_kurulumu.md](docs/ortam_kurulumu.md).
 
-1. Her ekip üyesi Ubuntu 22.04 sanal makinesini kurar (Windows'ta Hyper-V, Mac'te Multipass) ve ona VS Code Remote-SSH ile bağlanır.
+1. Her ekip üyesi Ubuntu 26.04 LTS sanal makinesini kurar (Windows'ta Hyper-V, Mac'te Multipass) ve ona VS Code Remote-SSH ile bağlanır.
 2. Sistem paketleri:
    ```bash
    sudo apt update

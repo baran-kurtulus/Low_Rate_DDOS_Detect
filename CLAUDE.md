@@ -16,11 +16,11 @@ Kapsam dışı: derin paket incelemesi (DPI), çoklu kontrolcü, fiziksel anahta
 
 ## Ortam
 
-- Çalışma ortamı **Ubuntu 22.04 sanal makinesi** (`sdn-vm`). Mac ve Windows'tan Tailscale + SSH (VS Code Remote-SSH) ile bağlanılıyor. Kurulum adımları: [docs/ortam_kurulumu.md](docs/ortam_kurulumu.md). Mininet ve OVS yalnızca bu sanal makinede çalışır; Windows veya macOS'ta Mininet komutu çalıştırmaya çalışma.
+- Çalışma ortamı **Ubuntu 26.04 LTS sanal makinesi** (`sdn-vm`). Mac ve Windows'tan Tailscale + SSH (VS Code Remote-SSH) ile bağlanılıyor. Kurulum adımları: [docs/ortam_kurulumu.md](docs/ortam_kurulumu.md). Mininet ve OVS yalnızca bu sanal makinede çalışır; Windows veya macOS'ta Mininet komutu çalıştırmaya çalışma.
 - Kontrolcü: **Ryu 4.34**, `eventlet==0.30.2` ile, çalıştırıcı `ryu-manager`. os-ken kullanma: güncel sürümlerinde `osken-manager` ve örnek uygulamalar yok. Ryu'nun dahili `hub` modülü eventlet tabanlıdır; olay işleyicilerinde uzun süren bloklayıcı iş yapma, aksi hâlde tüm OpenFlow mesajları bekler. Model başlangıçta bir kez yüklenir; tahmin toplu ve kısa sürmeli.
 - OpenFlow sürümü 1.3. Anahtarlayıcılar `--switch ovsk,protocols=OpenFlow13 --controller=remote,ip=127.0.0.1,port=6653` ile başlatılır.
 - İki Python ortamı var:
-  - **Sistem Python'u, 3.10 (`sudo` ile):** Mininet topolojisi ve saldırı betikleri. Scapy apt'tan (`python3-scapy`) gelir. Bu kodda Ryu import etme.
+  - **Sistem Python'u, 3.14 (`sudo` ile; Mininet 2.3.0, OVS 3.7.1):** Mininet topolojisi ve saldırı betikleri. Scapy apt'tan (`python3-scapy`) gelir. Bu kodda Ryu import etme.
   - **`.venv`, Python 3.9 (depo kökünde):** Ryu kontrolcüsü, ML eğitimi ve notebook'lar. Model eğitimi ve kontrolcü aynı ortamda olmalı; aksi hâlde `joblib` ile kaydedilen model açılmayabilir. Bu ortamda yazılan kod Python 3.9 ile uyumlu olmalı (ör. `match` ifadesi ve `X | Y` tip birleşimi kullanma).
 - Python bağımlılıkları `env/requirements.txt` içinde (sabitlenmiş sürümler); yeni paket eklersen oraya da yaz. `eventlet` ve `setuptools` sürümlerini yükseltme.
 - Alınan tasarım kararlarının tamamı ve gerekçeleri: `PROJE_PLANI.md` Bölüm 1. Bu kararlarla çelişen bir değişiklik yapmadan önce kullanıcıya sor.
