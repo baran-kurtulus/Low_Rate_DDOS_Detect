@@ -40,6 +40,8 @@ Belgelerde açık kalan veya uygulamada sorun çıkaracak noktalar için verilen
 | 10 | InSDN | Kontrolcüdeki model **kendi verimizle** eğitilir. InSDN, ortak özniteliklerle InSDN → InSDN deneyinde (zorunlu) ve InSDN → kendi verimiz genelleme deneyinde (zaman kalırsa) kullanılır | InSDN CICFlowMeter öznitelikleri içerir (~80), OpenFlow sayaçlarıyla birebir eşleşmez ve "düşük oranlı" sınıfı yoktur. Genelleme sonucunun düşük çıkması, ortama özgü veri toplamanın gerekçesi olarak tartışılır. |
 | 11 | Baseline | İki eşik dedektörü: **hacim eşiği** (anahtarlayıcı toplam BPS/PPS > meşru trafiğin 99. yüzdeliği) ve **akış eşiği** (akış PPS > meşru akışların 99. yüzdeliği). Ek kontrol senaryosu: **yüksek hızlı UDP saldırısı** | Volumetrik saldırıda eşik de ML de başarılı olmalı; düşük oranlı senaryolarda eşiğin sustuğu, ML'in yakaladığı gösterilir. Sunumdaki "eşik neden susar" iddiasının kanıtı budur. |
 | 12 | Modeller | Ana adaylar **Random Forest, XGBoost**. Karşılaştırma: Decision Tree, Logistic Regression, KNN, Gaussian NB, Linear SVM. İsteğe bağlı: PyTorch MLP. LSTM yok | Kontrolcüde her 3 s'de yüzlerce akış milisaniyeler içinde sınıflandırılmalı. LSTM 10 haftaya sığmaz ve kısa zaman serileri için fazla. Sonraki sunumdaki model bölümü bu gerekçeyle hazırlanır. |
+| 13 | Topoloji ve host rolleri | Ağaç, derinlik 2, dallanma 3 (s1 çekirdek; s2, s3, s4 kenar), tüm bağlantılar 10 Mbit/s, 5 ms. **s2 (sunucu tarafı):** h1 kurban (HTTP, iperf3, UDP/53), h2 ikinci sunucu, h3 meşru istemci; s2'de saldırgan yok. **s3:** h4, h5 meşru, h6 saldırgan. **s4:** h7, h8 meşru, h9 saldırgan. Toplam 2 saldırgan, 5 meşru istemci, 2 sunucu | Saldırgan kurbanla aynı anahtarlayıcıda olursa trafiği çekirdeğe uğramaz; saldırganların yolu, tablo şişirmenin etkilediği tablolar ve tespit süreleri birbirinden farklılaşır, sonuçlar karşılaştırılamaz. Bu yerleşimde her saldırı kenar → s1 → s2 yolunu izler. Her saldırgan meşru istemcilerle aynı uplink'i paylaştığı için kenarda yazılan DROP kuralının meşru trafiği kurtardığı (başarı ölçütü 3) doğrudan görülür. İkinci sunucu, meşru trafiğin tek hedefe gitmesinden doğacak yapay örüntüyü azaltır. Topoloji, 2 vCPU'luk sanal makinede kontrolcü CPU ölçümlerini bozmamak için büyütülmez. |
+| 14 | Çoklu anahtarlayıcı kaydı | Kurallar yol üzerindeki her anahtarlayıcıya yazıldığından bir akış istatistikte 2–3 kez görünür. **Model girdisi ve tespit için yalnızca kaynağın bağlı olduğu kenar anahtarlayıcıdaki kayıt** kullanılır; diğer anahtarlayıcıların kayıtları telemetri (tablo doluluğu, PacketIn) için tutulur | Aksi hâlde veri setinde neredeyse aynı satırlar çoğalır ve bir saldırgan tek periyotta birden çok tespit alarak "30 s içinde 2 tespit" onay kuralını tek okumayla geçer. |
 
 ---
 
@@ -144,16 +146,17 @@ Ayrıntılı kurulum: [docs/ortam_kurulumu.md](docs/ortam_kurulumu.md).
 
 ### Adım 3 — Topoloji ve temel anahtarlama (3. hafta)
 
-1. `topology.py`: Mininet Python API ile ağaç topolojisi. Öneri: derinlik 2, dallanma 3 → 1 çekirdek + 3 kenar anahtarlayıcı, 9 host. Bağlantılarda `TCLink` ile bant genişliği ve gecikme verin (ör. 10 Mbit/s, 5 ms) ki saldırının etkisi ölçülebilsin.
+1. `topology.py`: Mininet Python API ile ağaç topolojisi: derinlik 2, dallanma 3 → 1 çekirdek + 3 kenar anahtarlayıcı, 9 host (karar 13). Bağlantılarda `TCLink` ile bant genişliği ve gecikme verin (10 Mbit/s, 5 ms) ki saldırının etkisi ölçülebilsin.
 2. **TCAM emülasyonu:** Ağ başladıktan sonra her anahtarlayıcı için akış tablosu kapasitesini sınırlayın:
    ```bash
    sudo ovs-vsctl -- --id=@ft create Flow_Table flow_limit=1000 overflow_policy=refuse -- set Bridge s1 flow_tables=0=@ft
    ```
    `topology.py` bunu tüm anahtarlayıcılar için çalıştırsın; `flow_limit` parametre olarak verilebilsin. Tablo dolduğunda yeni kuralın reddedildiğini (`ovs-ofctl dump-flows` sayısı 1000'de sabitlenir, kontrolcüye `OFPT_ERROR` gelir) test edin.
-3. Host rollerini sabitleyin ve belgeleyin (etiketleme buna dayanacak):
-   - Kurban sunucu: HTTP sunucu (`python3 -m http.server 80`) ve `iperf3 -s`
-   - Meşru istemciler: 4–5 host
-   - Saldırganlar: 2–3 host, farklı kenar anahtarlayıcılarda ve en az biri meşru bir istemciyle aynı anahtarlayıcıda (Başarı ölçütü 3'ü göstermek için gerekli)
+3. Host rollerini sabitleyin ve belgeleyin (etiketleme buna dayanacak; yerleşim ve gerekçesi Bölüm 1, karar 13):
+   - Kurban sunucu h1 (s2): HTTP sunucu (`python3 -m http.server 80`), `iperf3 -s` ve UDP/53 hizmeti
+   - İkinci sunucu h2 (s2): meşru trafiğin ikinci hedefi
+   - Meşru istemciler: h3 (s2), h4, h5 (s3), h7, h8 (s4)
+   - Saldırganlar: h6 (s3), h9 (s4); her biri meşru istemcilerle aynı kenar anahtarlayıcıda (başarı ölçütü 3'ü göstermek için gerekli)
 4. Anahtarlayıcıları `protocols=OpenFlow13` ile uzak kontrolcüye (`127.0.0.1:6653`) bağlayın.
 5. `base_switch.py`: L2 learning mantığını (ARP ve IPv4 olmayan trafik için) koruyun. IPv4 paketleri için kuralı Bölüm 1, karar 3'teki eşlemeyle; `idle_timeout=10`, `hard_timeout=0`, `priority` 1–10 ve `OFPFF_SEND_FLOW_REM` bayrağıyla yazın. Öğrenilen IP → (dpid, port) eşleşmesini de tutun (engelleme ve isteğe bağlı source guard için).
 6. Doğrulama: `pingall`, `sudo ovs-ofctl -O OpenFlow13 dump-flows s1` ile kuralların 5'li eşlemeyle yazıldığını görün.
@@ -184,7 +187,7 @@ Ayrıntılı kurulum: [docs/ortam_kurulumu.md](docs/ortam_kurulumu.md).
 1. `stats_collector.py`: `EventOFPStateChange` ile bağlanan datapath'leri izleyin, `ryu.lib.hub.spawn` ile her T = 3 s'de bir tüm anahtarlayıcılara `OFPFlowStatsRequest` gönderin, `EventOFPFlowStatsReply` olayını işleyin.
 2. `EventOFPFlowRemoved` olayını **ayrıca ve anında** işleyin: silinen akışın son sayaçlarından bir satır üretip karar fonksiyonuna verin (karar 6).
 3. PacketIn sayısını anahtarlayıcı başına sayın; her periyotta hız olarak öznitelik setine ekleyin.
-4. Her akışı anahtarlayıcı kimliği ve eşleme alanlarıyla tanımlayın, bir önceki okumayı bellekte tutun. Öznitelikler:
+4. Her akışı anahtarlayıcı kimliği ve eşleme alanlarıyla tanımlayın, bir önceki okumayı bellekte tutun. Model girdisi ve tespit için yalnızca kaynağın bağlı olduğu kenar anahtarlayıcıdaki kaydı kullanın (karar 14). Öznitelikler:
 
 | Öznitelik | Hesap | Düzey |
 |---|---|---|
@@ -308,9 +311,9 @@ Ayrıntılı kurulum: [docs/ortam_kurulumu.md](docs/ortam_kurulumu.md).
 ## 6. Haftalık kontrol listesi
 
 - [ ] **H1** Literatür notları, mimari diyagram, öznitelik listesi
-- [ ] **H2** Ubuntu VM, Mininet, OVS, Ryu (Python 3.9) çalışıyor; `setup.sh`, `requirements.txt`, depo iskeleti hazır
-- [ ] **H3** `topology.py` (TCAM sınırı dahil) ve 5'li eşlemeyle kural yazan `base_switch.py`; `pingall` başarılı
-- [ ] **H4** Meşru trafik, dört düşük oranlı saldırı ve volumetrik kontrol saldırısı; `attack_log.csv` yazılıyor; savunmasız etki ölçüldü
+- [x] **H2** Ubuntu VM, Mininet, OVS, Ryu (Python 3.9) çalışıyor; `setup.sh`, `requirements.txt`, depo iskeleti hazır
+- [x] **H3** `topology.py` (TCAM sınırı dahil) ve 5'li eşlemeyle kural yazan `base_switch.py`; `pingall` başarılı
+- [x] **H4** Meşru trafik, dört düşük oranlı saldırı ve volumetrik kontrol saldırısı; `attack_log.csv` yazılıyor; savunmasız etki ölçüldü
 - [ ] **H5** `stats_collector.py` (FlowRemoved dahil) ve `features.py`; ham CSV toplandı ve etiketlendi; eşik dedektörlü uçtan uca iskelet çalışıyor
 - [ ] **H6** Temiz veri setleri, EDA notebook'u, InSDN ortak öznitelik eşlemesi
 - [ ] **H7** Eşik baseline'ları ve en az 5 model karşılaştırıldı; seçilen model kaydedildi (F1 ≥ %75)

@@ -1,0 +1,17 @@
+name: syn_pulse
+description: Meşru trafik + h6'dan düşük oranlı TCP SYN darbesi (kurban port 80).
+duration: 180
+flow_limit: 1000
+warmup: 60
+legit:
+  clients: [h3, h4, h5, h7, h8]
+  targets: [h1, h2]
+probe:
+  client: h4            # h6 ile aynı anahtarlayıcıda (s3)
+  target: h1
+attacks:
+  - host: h6
+    type: syn-pulse
+    start: 60
+    duration: 120
+    params: {rate: 800, pulse: 0.5, gap: 7, dport: 80}

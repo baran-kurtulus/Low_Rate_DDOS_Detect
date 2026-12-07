@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""Senaryo koşucu iskeleti: topolojiyi kurar ve senaryo zaman çizelgesini işletir.
+
+Root gerekir (Mininet). Kontrolcü ÖNCEDEN açık olmalı; bu betik yönetmez:
+
+    # 1. terminal (.venv etkin):  savunmasız ölçüm için base_switch
+    ryu-manager controller/base_switch.py
+    # 2. terminal:
+    sudo mn -c
+    sudo python3 experiments/run_scenario.py --scenario traffic/scenarios/02_syn_pulse.yaml
+
+Yaptığı: ağı kurar ve flow_limit uygular -> kurban/sunuculara (legit.targets)
+hizmetleri açar -> meşru istemcileri başlatır -> her saldırıyı start anında
+başlatır -> varsa probe ile (iperf3 + ping) savunmasız etkiyi kaydeder -> süre
+dolunca durdurur. Saldırı dilimleri attack_log.csv'ye yazılır (attacker host'un
+namespace'inde attack_simulator çalışır). Bu iskelet H9'da run_experiment.sh ile
+(dedektör seçimi, tekrarlar, metrik toplama) tamamlanacak.
+"""
+
+import argparse
+import os
+import sys
+import time
+
+REPO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(REPO_DIR, "experiments"))
+sys.path.insert(0, os.path.join(REPO_DIR, "topology"))
+import scenario as scenario_mod  # noqa: E402
+import roles  # noqa: E402
+
+
+def _log(msg):
+    print("[run] %.3f %s" % (time.time(), msg), flush=True)
+
+
+def run(sc, net, repo_dir, attack_log_path, results_dir, duration_override=None):
+    """net başlatılmış olarak gelir. Zaman çizelgesini işletir."""
+    duration = duration_override or sc["duration"]
+    hosts = {h: net.get(h) for h in roles.HOSTS}
+    legit = sc["legit"]
+    procs = []  # (ad, Popen)
+
+    # 1. Sunucu hizmetleri (legit.targets).
+    for h in legit["targets"]:
+        node = hosts[h]
+        procs.append(("server:%s" % h,
+                      node.popen(scenario_mod.server_cmd(repo_dir))))
+        _log("sunucu açıldı: %s (%s)" % (h, roles.HOSTS[h]["ip"]))
+    time.sleep(2)
+
+    # 2. Probe (savunmasız etki): HAFİF ölçüm, hatta yük bindirmez. Yükü meşru
+    #    istemciler üretir; probe yalnızca bir meşru istemcinin deneyimini ölçer.
+    #    - ping: gecikme (volumetrik etkiyi RTT sıçraması olarak gösterir)
+    #    - curl connect süresi: yeni akış kurma gecikmesi (tablo şişirmenin ölçütü)
+    #    Bant genişliği/toparlanma zaman serisi H9'da (meşru iperf'ten) eklenecek.
+    os.makedirs(results_dir, exist_ok=True)
+    if sc["probe"]:
+        pc, pt = sc["probe"]["client"], sc["probe"]["target"]
+        tip = roles.HOSTS[pt]["ip"]
+        base = os.path.join(results_dir, sc["name"])
+        procs.append(("probe-ping", hosts[pc].popen(
+            ["ping", "-i", "1", "-w", str(int(duration)), tip],
+            stdout=open(base + "_ping.txt", "w"))))
+        # Her saniye yeni bir TCP bağlantısı kurup süresini ölç. Satır biçimi:
+        #   <unix_ts> <time_connect_s> <http_code>  (bağlanamazsa code=000)
+        # Not: bu dizgiye Python % biçimlemesi UYGULANMAZ (yalnızca + ile
+        # birleşir), bu yüzden tek % kullanılır. %% yazılırsa bash'e literal %%
+        # gider ve curl/printf değişkenleri yorumlamaz.
+        connect_loop = (
+            "while true; do "
+            "printf '%s ' \"$(date +%s.%N)\"; "
+            "curl -s -o /dev/null --max-time 5 "
+            "-w '%{time_connect} %{http_code}\\n' http://" + tip + "/ "
+            "|| echo 'NA 000'; "
+            "sleep 1; done")
+        procs.append(("probe-connect", hosts[pc].popen(
+            ["bash", "-c", connect_loop],
+            stdout=open(base + "_connect.txt", "w"))))
+        _log("probe başladı: %s -> %s (%s_ping.txt, _connect.txt)" % (pc, pt, base))
+
+    # 3. Meşru istemciler (tüm süre boyunca).
+    for i, h in enumerate(legit["clients"]):
+        cmd = scenario_mod.client_cmd(repo_dir, legit["targets"], duration, seed=i + 1)
+        procs.append(("client:%s" % h, hosts[h].popen(cmd)))
+    _log("meşru istemciler başladı: %s" % ",".join(legit["clients"]))
+
+    # 4. Saldırıları start anına göre sırala ve zamanında başlat.
+    t0 = time.time()
+    pending = sorted(sc["attacks"], key=lambda a: a["start"])
+    never = [a for a in pending if a["start"] >= duration]
+    if never:
+        _log("UYARI: şu saldırılar koşu süresinden (%ss) sonra başlıyor, "
+             "tetiklenmeyecek: %s. --duration değerini büyüt."
+             % (duration, ", ".join("%s@%ss" % (a["type"], a["start"])
+                                     for a in never)))
+    idx = 0
+    while time.time() - t0 < duration:
+        now = time.time() - t0
+        while idx < len(pending) and pending[idx]["start"] <= now:
+            atk = pending[idx]
+            cmd = scenario_mod.attack_cmd(repo_dir, atk, attack_log_path)
+            procs.append(("attack:%s:%s" % (atk["host"], atk["type"]),
+                          hosts[atk["host"]].popen(cmd)))
+            _log("saldırı başladı: %s %s (start=%ss dur=%ss)"
+                 % (atk["host"], atk["type"], atk["start"], atk["duration"]))
+            idx += 1
+        time.sleep(0.5)
+
+    _log("süre doldu, süreçler durduruluyor")
+    for name, p in procs:
+        if p.poll() is None:
+            p.terminate()
+    time.sleep(1)
+    for name, p in procs:
+        if p.poll() is None:
+            p.kill()
+    # Host namespace'lerinde kalan alt süreçleri temizle.
+    to_clean = set(legit["targets"]) | {a["host"] for a in sc["attacks"]}
+    if sc["probe"]:
+        to_clean.add(sc["probe"]["client"])
+    for h in to_clean:
+        hosts[h].cmd("pkill -f traffic_generator; pkill -f attack_simulator; "
+                     "pkill -f 'iperf3 -s'; pkill -f http.server; pkill -f socat")
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--scenario", required=True)
+    parser.add_argument("--controller-ip", default="127.0.0.1")
+    parser.add_argument("--controller-port", type=int, default=6653)
+    parser.add_argument("--attack-log", default="data/raw/attack_log.csv")
+    parser.add_argument("--results-dir", default="experiments/results")
+    parser.add_argument("--duration", type=float, default=None,
+                        help="senaryo süresini geçersiz kıl (hızlı deneme için)")
+    args = parser.parse_args(argv)
+
+    sc = scenario_mod.load_scenario(args.scenario)
+    _log("senaryo: %s — %s" % (sc["name"], sc["description"]))
+
+    if os.geteuid() != 0:
+        sys.exit("Root gerekli: sudo python3 experiments/run_scenario.py ...")
+
+    # Mininet'i geç import et: scenario doğrulaması root'suz da yapılabilsin.
+    from mininet.log import setLogLevel
+    sys.path.insert(0, os.path.join(REPO_DIR, "topology"))
+    import topology
+    setLogLevel("info")
+
+    net = topology.build_net(args.controller_ip, args.controller_port,
+                             roles.LINK_BW_MBIT, roles.LINK_DELAY)
+    try:
+        net.start()
+        topology.apply_flow_limit(roles.SWITCH_DPIDS, sc["flow_limit"])
+        _log("ağ hazır, flow_limit=%s" % sc["flow_limit"])
+        run(sc, net, REPO_DIR, args.attack_log, args.results_dir, args.duration)
+    finally:
+        net.stop()
+    _log("bitti")
+
+
+if __name__ == "__main__":
+    main()

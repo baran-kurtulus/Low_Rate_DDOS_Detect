@@ -62,6 +62,7 @@ docs/        rapor, sunum, diyagramlar
 - Sorgu periyodu T = 3 s. `EventOFPFlowRemoved` sorgu beklenmeden anında işlenir; kısa ömürlü saldırı akışları aksi hâlde istatistiğe girmez.
 - Hız: yeni akışta ilk okumada `sayaç / süre`, sonraki okumalarda Δsayaç / ΔT. `packet_count = 0` ve süre ≈ 0 durumunda sıfıra bölme olmamalı.
 - PacketIn sayısı anahtarlayıcı başına sayılır ve öznitelik olarak kullanılır.
+- Bir akış yol üzerindeki her anahtarlayıcıda ayrı kural olarak görünür. Model girdisi ve tespit için yalnızca kaynağın bağlı olduğu kenar anahtarlayıcıdaki kayıt kullanılır; diğerleri yalnızca telemetri içindir (`PROJE_PLANI.md` karar 14).
 
 ### Makine öğrenmesi
 - IP adresi, port ve zaman damgası model girdisi olmaz; yalnızca etiketleme ve analizde kullanılır.

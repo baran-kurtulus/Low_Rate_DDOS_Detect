@@ -1,0 +1,9 @@
+name: legit_only
+description: Yalnızca meşru trafik; temel çizgi ve yanlış pozitif kontrolü.
+duration: 180
+flow_limit: 1000
+warmup: 180
+legit:
+  clients: [h3, h4, h5, h7, h8]
+  targets: [h1, h2]
+attacks: []
