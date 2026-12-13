@@ -13,7 +13,17 @@ class ScenarioValidateTest(unittest.TestCase):
     def test_defaults(self):
         s = sc.validate_scenario(base())
         self.assertEqual(s["flow_limit"], 1000)
+        self.assertEqual(s["controller_rate_limit"], 100)
         self.assertIsNone(s["probe"])
+
+    def test_controller_rate_limit_below_ovs_minimum(self):
+        d = base(); d["controller_rate_limit"] = 50  # OVS alt sınırı 100
+        with self.assertRaises(sc.ScenarioError):
+            sc.validate_scenario(d)
+
+    def test_controller_rate_limit_zero_disables(self):
+        d = base(); d["controller_rate_limit"] = 0
+        self.assertEqual(sc.validate_scenario(d)["controller_rate_limit"], 0)
 
     def test_missing_required(self):
         with self.assertRaises(sc.ScenarioError):

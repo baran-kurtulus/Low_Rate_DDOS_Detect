@@ -59,6 +59,7 @@ docs/        rapor, sunum, diyagramlar
 - Kural eşlemesi: TCP/UDP için 5'li (`ipv4_src, ipv4_dst, ip_proto`, L4 kaynak ve hedef port), ICMP için `ipv4_src, ipv4_dst, ip_proto`. MAC bazlı L2 kuralı yalnızca ARP ve IPv4 dışı trafik için.
 - Normal kurallar: `idle_timeout=10`, `hard_timeout=0`, `priority` 1–10, `OFPFF_SEND_FLOW_REM` bayrağı.
 - TCAM emülasyonu: her anahtarlayıcıda OVS `flow_limit=1000`, `overflow_policy=refuse` (`topology.py` ayarlar). Bu sınır olmadan tablo şişirme saldırısı etkisizdir; kaldırma.
+- Kontrol kanalı emülasyonu: her köprünün tüm Controller satırlarında `controller_rate_limit=100`, `controller_burst_limit=25` (`topology.py` ve `run_scenario.py` ayarlar; karar 15). Bu olmadan tablo dolsa bile meşru akışlar kontrolcünün `PacketOut`'uyla iletilir ve tablo şişirme etkisiz görünür; kaldırma. Bu yüzden kontrolcünün gördüğü PacketIn hızı anahtarlayıcı başına ~100/s ile sınırlıdır.
 - Sorgu periyodu T = 3 s. `EventOFPFlowRemoved` sorgu beklenmeden anında işlenir; kısa ömürlü saldırı akışları aksi hâlde istatistiğe girmez.
 - Hız: yeni akışta ilk okumada `sayaç / süre`, sonraki okumalarda Δsayaç / ΔT. `packet_count = 0` ve süre ≈ 0 durumunda sıfıra bölme olmamalı.
 - PacketIn sayısı anahtarlayıcı başına sayılır ve öznitelik olarak kullanılır.

@@ -9,7 +9,7 @@ Root gerekir (Mininet). Kontrolcü ÖNCEDEN açık olmalı; bu betik yönetmez:
     sudo mn -c
     sudo python3 experiments/run_scenario.py --scenario traffic/scenarios/02_syn_pulse.yaml
 
-Yaptığı: ağı kurar ve flow_limit uygular -> kurban/sunuculara (legit.targets)
+Yaptığı: ağı kurar, flow_limit ve controller_rate_limit uygular -> kurban/sunuculara (legit.targets)
 hizmetleri açar -> meşru istemcileri başlatır -> her saldırıyı start anında
 başlatır -> varsa probe ile (iperf3 + ping) savunmasız etkiyi kaydeder -> süre
 dolunca durdurur. Saldırı dilimleri attack_log.csv'ye yazılır (attacker host'un
@@ -152,7 +152,11 @@ def main(argv=None):
     try:
         net.start()
         topology.apply_flow_limit(roles.SWITCH_DPIDS, sc["flow_limit"])
-        _log("ağ hazır, flow_limit=%s" % sc["flow_limit"])
+        topology.apply_controller_rate_limit(
+            roles.SWITCH_DPIDS, sc["controller_rate_limit"],
+            topology.ovs_config.DEFAULT_CONTROLLER_BURST_LIMIT)
+        _log("ağ hazır, flow_limit=%s controller_rate_limit=%s"
+             % (sc["flow_limit"], sc["controller_rate_limit"]))
         run(sc, net, REPO_DIR, args.attack_log, args.results_dir, args.duration)
     finally:
         net.stop()
