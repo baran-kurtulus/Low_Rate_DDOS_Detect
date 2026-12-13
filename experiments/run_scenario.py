@@ -33,7 +33,8 @@ def _log(msg):
     print("[run] %.3f %s" % (time.time(), msg), flush=True)
 
 
-def run(sc, net, repo_dir, attack_log_path, results_dir, duration_override=None):
+def run(sc, net, repo_dir, attack_log_path, results_dir, duration_override=None,
+        seed_base=0):
     """net başlatılmış olarak gelir. Zaman çizelgesini işletir."""
     duration = duration_override or sc["duration"]
     hosts = {h: net.get(h) for h in roles.HOSTS}
@@ -82,7 +83,10 @@ def run(sc, net, repo_dir, attack_log_path, results_dir, duration_override=None)
 
     # 3. Meşru istemciler (tüm süre boyunca).
     for i, h in enumerate(legit["clients"]):
-        cmd = scenario_mod.client_cmd(repo_dir, legit["targets"], duration, seed=i + 1)
+        # Tohum koşu başına değişir (seed_base, collect.py verir); varsayılan 0
+        # ile eski davranış (i + 1) korunur.
+        cmd = scenario_mod.client_cmd(repo_dir, legit["targets"], duration,
+                                      seed=seed_base + i + 1)
         procs.append(("client:%s" % h, hosts[h].popen(cmd)))
     _log("meşru istemciler başladı: %s" % ",".join(legit["clients"]))
 
@@ -125,7 +129,7 @@ def run(sc, net, repo_dir, attack_log_path, results_dir, duration_override=None)
                      "pkill -f 'iperf3 -s'; pkill -f http.server; pkill -f socat")
 
 
-def main(argv=None):
+def build_arg_parser():
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--scenario", required=True)
@@ -135,10 +139,19 @@ def main(argv=None):
     parser.add_argument("--results-dir", default="experiments/results")
     parser.add_argument("--duration", type=float, default=None,
                         help="senaryo süresini geçersiz kıl (hızlı deneme için)")
-    args = parser.parse_args(argv)
+    parser.add_argument("--run-id", default="",
+                        help="koşu kimliği (collect.py verir; yalnızca loglanır)")
+    parser.add_argument("--seed-base", type=int, default=0,
+                        help="meşru istemci tohumu = seed_base + i + 1")
+    return parser
+
+
+def main(argv=None):
+    args = build_arg_parser().parse_args(argv)
 
     sc = scenario_mod.load_scenario(args.scenario)
-    _log("senaryo: %s — %s" % (sc["name"], sc["description"]))
+    _log("senaryo: %s — %s (run_id=%s seed_base=%d)"
+         % (sc["name"], sc["description"], args.run_id or "-", args.seed_base))
 
     if os.geteuid() != 0:
         sys.exit("Root gerekli: sudo python3 experiments/run_scenario.py ...")
@@ -159,7 +172,8 @@ def main(argv=None):
             topology.ovs_config.DEFAULT_CONTROLLER_BURST_LIMIT)
         _log("ağ hazır, flow_limit=%s controller_rate_limit=%s"
              % (sc["flow_limit"], sc["controller_rate_limit"]))
-        run(sc, net, REPO_DIR, args.attack_log, args.results_dir, args.duration)
+        run(sc, net, REPO_DIR, args.attack_log, args.results_dir, args.duration,
+            seed_base=args.seed_base)
     finally:
         net.stop()
     _log("bitti")

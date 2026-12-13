@@ -88,5 +88,18 @@ class RealScenarioFilesTest(unittest.TestCase):
             sc.load_scenario(f)  # hata atmamalı
 
 
+class RunScenarioArgsTest(unittest.TestCase):
+    def test_run_scenario_seed_base_and_run_id_args(self):
+        import run_scenario
+        a = run_scenario.build_arg_parser().parse_args(
+            ["--scenario", "x", "--seed-base", "1010", "--run-id", "r"])
+        self.assertEqual((a.seed_base, a.run_id), (1010, "r"))
+
+    def test_run_scenario_defaults_keep_old_seeds(self):
+        import run_scenario
+        a = run_scenario.build_arg_parser().parse_args(["--scenario", "x"])
+        self.assertEqual((a.seed_base, a.run_id), (0, ""))
+
+
 if __name__ == "__main__":
     unittest.main()
