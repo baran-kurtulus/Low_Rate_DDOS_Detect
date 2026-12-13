@@ -11,6 +11,7 @@ Senaryo biçimi (YAML), traffic/scenarios/ altında. Örnek:
     description: meşru trafik + düşük oranlı SYN darbesi
     duration: 180          # toplam saniye
     flow_limit: 1000       # anahtarlayıcı başına kural sınırı (0 = sınırsız)
+    controller_rate_limit: 100  # PacketIn/s sınırı (0 = sınırsız; isteğe bağlı)
     warmup: 60             # saldırıdan önce yalnızca meşru trafik (bilgi amaçlı)
     legit:
       clients: [h3, h4, h5, h7, h8]
@@ -73,6 +74,7 @@ def validate_scenario(data, source="<veri>"):
     sc = dict(data)
     sc.setdefault("description", "")
     sc.setdefault("flow_limit", 1000)
+    sc.setdefault("controller_rate_limit", 100)
     sc.setdefault("warmup", 0)
     sc.setdefault("legit", {})
     sc.setdefault("attacks", [])
@@ -81,6 +83,11 @@ def validate_scenario(data, source="<veri>"):
     duration = sc["duration"]
     if not isinstance(duration, (int, float)) or duration <= 0:
         raise ScenarioError("%s: duration pozitif olmalı" % source)
+
+    crl = sc["controller_rate_limit"]
+    if not isinstance(crl, int) or (crl != 0 and crl < 100):
+        raise ScenarioError("%s: controller_rate_limit 0 (kapalı) veya >= 100 "
+                            "olmalı (OVS alt sınırı)" % source)
 
     legit = sc["legit"] or {}
     clients = list(legit.get("clients", []))

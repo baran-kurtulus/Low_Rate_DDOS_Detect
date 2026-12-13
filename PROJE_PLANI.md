@@ -18,7 +18,7 @@ Başarı ölçütleri (öneri formunda yazan hedefler):
 |---|---|---|
 | 1 | Düşük oranlı saldırıda F1-skoru | ≥ %75 (doğruluk da raporlanır) |
 | 2 | Mitigation latency: saldırı başlangıcından DROP kuralının yazılmasına kadar | < 10 saniye |
-| 3 | Engelleme sonrası meşru istemcinin bant genişliği ve ping süresi | Normale döner, grafikle kanıtlanır |
+| 3 | Engelleme sonrası meşru istemcinin bant genişliği ve ping süresi; SYN darbesi ve tablo şişirmede ayrıca yeni TCP bağlantısı kurma süresi | Normale döner, grafikle kanıtlanır. SYN darbesi ve tablo şişirme kurulu akışları (bant genişliği, RTT) değil, kontrol kanalını doldurarak yeni bağlantıların kurulmasını geciktirir (karar 15); bu ikisinde etki ve toparlanma bağlantı kurma süresiyle gösterilir. Öneri formundaki hedefin genişletilmesidir |
 
 ---
 
@@ -42,6 +42,7 @@ Belgelerde açık kalan veya uygulamada sorun çıkaracak noktalar için verilen
 | 12 | Modeller | Ana adaylar **Random Forest, XGBoost**. Karşılaştırma: Decision Tree, Logistic Regression, KNN, Gaussian NB, Linear SVM. İsteğe bağlı: PyTorch MLP. LSTM yok | Kontrolcüde her 3 s'de yüzlerce akış milisaniyeler içinde sınıflandırılmalı. LSTM 10 haftaya sığmaz ve kısa zaman serileri için fazla. Sonraki sunumdaki model bölümü bu gerekçeyle hazırlanır. |
 | 13 | Topoloji ve host rolleri | Ağaç, derinlik 2, dallanma 3 (s1 çekirdek; s2, s3, s4 kenar), tüm bağlantılar 10 Mbit/s, 5 ms. **s2 (sunucu tarafı):** h1 kurban (HTTP, iperf3, UDP/53), h2 ikinci sunucu, h3 meşru istemci; s2'de saldırgan yok. **s3:** h4, h5 meşru, h6 saldırgan. **s4:** h7, h8 meşru, h9 saldırgan. Toplam 2 saldırgan, 5 meşru istemci, 2 sunucu | Saldırgan kurbanla aynı anahtarlayıcıda olursa trafiği çekirdeğe uğramaz; saldırganların yolu, tablo şişirmenin etkilediği tablolar ve tespit süreleri birbirinden farklılaşır, sonuçlar karşılaştırılamaz. Bu yerleşimde her saldırı kenar → s1 → s2 yolunu izler. Her saldırgan meşru istemcilerle aynı uplink'i paylaştığı için kenarda yazılan DROP kuralının meşru trafiği kurtardığı (başarı ölçütü 3) doğrudan görülür. İkinci sunucu, meşru trafiğin tek hedefe gitmesinden doğacak yapay örüntüyü azaltır. Topoloji, 2 vCPU'luk sanal makinede kontrolcü CPU ölçümlerini bozmamak için büyütülmez. |
 | 14 | Çoklu anahtarlayıcı kaydı | Kurallar yol üzerindeki her anahtarlayıcıya yazıldığından bir akış istatistikte 2–3 kez görünür. **Model girdisi ve tespit için yalnızca kaynağın bağlı olduğu kenar anahtarlayıcıdaki kayıt** kullanılır; diğer anahtarlayıcıların kayıtları telemetri (tablo doluluğu, PacketIn) için tutulur | Aksi hâlde veri setinde neredeyse aynı satırlar çoğalır ve bir saldırgan tek periyotta birden çok tespit alarak "30 s içinde 2 tespit" onay kuralını tek okumayla geçer. |
+| 15 | Kontrol kanalı darboğazı | Her anahtarlayıcının Controller satırlarında `controller_rate_limit = 100` PacketIn/s, `controller_burst_limit = 25` (OVS'nin izin verdiği en düşük değerler). `topology.py` ve `run_scenario.py` `flow_limit` ile birlikte uygular | Tek başına `flow_limit` tablo şişirmeyi etkisiz bırakıyordu (H4 ölçümü, Aralık 2026): tablo ~5 s'de 1000/1000'e doluyor ve kural reddediliyordu, ama kontrolcü her PacketIn'e `PacketOut` gönderdiği için kuralı yazılamayan meşru akışlar kontrolcü üzerinden kayıpsız iletildi (h7 → h1 yeni TCP bağlantısı saldırı altında da ~45 ms). Gerçek anahtarlayıcıda kontrolcüye giden yol anahtarlayıcı CPU'su ile sınırlıdır; bu ayar o darboğazı emüle eder. Sınırla aynı saldırıda bağlantı süresi 0,15–1,1 s'ye çıktı ve saldırı bitince 45 ms'ye döndü (tek koşu). SYN darbesi aynı mekanizmayla etkili oldu: 16 darbenin her biri bir yeni bağlantıyı 238–690 ms'ye yavaşlattı (ısınma medyanı 45 ms), ping RTT'si değişmedi (tek koşu). Yan etki: kontrolcüde sayılan PacketIn hızı anahtarlayıcı başına ~100/s ile sınırlıdır; PacketIn özniteliği bu tavanla yorumlanır. Raporda "kontrol kanalı kapasitesi `controller_rate_limit` ile emüle edildi" diye belirtilir. |
 
 ---
 
@@ -152,6 +153,7 @@ Ayrıntılı kurulum: [docs/ortam_kurulumu.md](docs/ortam_kurulumu.md).
    sudo ovs-vsctl -- --id=@ft create Flow_Table flow_limit=1000 overflow_policy=refuse -- set Bridge s1 flow_tables=0=@ft
    ```
    `topology.py` bunu tüm anahtarlayıcılar için çalıştırsın; `flow_limit` parametre olarak verilebilsin. Tablo dolduğunda yeni kuralın reddedildiğini (`ovs-ofctl dump-flows` sayısı 1000'de sabitlenir, kontrolcüye `OFPT_ERROR` gelir) test edin.
+   **Kontrol kanalı sınırı (karar 15):** `flow_limit` tek başına yetmez; kuralı reddedilen akışlar kontrolcünün `PacketOut`'uyla iletilmeye devam eder. Her köprünün tüm Controller satırlarına `controller_rate_limit=100`, `controller_burst_limit=25` uygulanır (ağ başladıktan sonra; Mininet köprü başına uzak kontrolcü + ptcp dinleyici olmak üzere iki satır açar).
 3. Host rollerini sabitleyin ve belgeleyin (etiketleme buna dayanacak; yerleşim ve gerekçesi Bölüm 1, karar 13):
    - Kurban sunucu h1 (s2): HTTP sunucu (`python3 -m http.server 80`), `iperf3 -s` ve UDP/53 hizmeti
    - İkinci sunucu h2 (s2): meşru trafiğin ikinci hedefi
@@ -267,7 +269,7 @@ Ayrıntılı kurulum: [docs/ortam_kurulumu.md](docs/ortam_kurulumu.md).
 2. **Ölçümler:**
    - **Mitigation latency:** `kural_yazılma_zamanı − attack_log'daki başlangıç zamanı`. Her şey aynı makinede çalıştığı için saatler senkron.
    - **Canlı tespit F1:** Engellenen ve engellenmeyen kaynaklar, saldırgan ve meşru listeleriyle karşılaştırılarak hesaplanır.
-   - **Meşru trafik kurtarma:** Saldırganla aynı anahtarlayıcıdaki istemcide `iperf3 -i 1` bant genişliği ve `ping` RTT zaman serisi, saldırı öncesi, sırası ve sonrası için.
+   - **Meşru trafik kurtarma:** Saldırganla aynı anahtarlayıcıdaki istemcide `iperf3 -i 1` bant genişliği ve `ping` RTT zaman serisi, saldırı öncesi, sırası ve sonrası için. SYN darbesi ve tablo şişirmede ayrıca probe'un saniyede bir ölçtüğü yeni TCP bağlantısı kurma süresi (`<senaryo>_connect.txt`); bu saldırılarda etki asıl burada görünür (başarı ölçütü 3). Ölçüm iperf3'ü bağlantıyı doyuracak hızda çalıştırmamalı; aksi hâlde RTT'yi saldırı değil iperf3 kuyruğu şişirir.
    - **Kontrolcü yükü:** CPU ve bellek kullanımı, sorgu döngüsü süresi, model çıkarım süresi.
    - **Akış tablosu doluluğu:** Zaman içindeki kural sayısı / flow_limit (özellikle tablo şişirme senaryosunda).
 3. **Karşılaştırmalar:**
@@ -275,7 +277,7 @@ Ayrıntılı kurulum: [docs/ortam_kurulumu.md](docs/ortam_kurulumu.md).
    - Sorgu periyodu: T = 1, 3, 5 s (gecikme ve CPU dengesi)
    - Akış bazlı engelleme / port kapatma (meşru kullanıcıya etkisi: over-blocking riskinin kanıtı)
    - İsteğe bağlı: `flow_limit` = 500 / 1000 / 2000
-4. **Grafikler:** confusion matrix, ROC eğrileri, model karşılaştırma bar grafiği, dedektör × saldırı türü tespit tablosu, mitigation latency kutu grafiği, bant genişliği ve RTT zaman serisi (saldırı başlangıcı ve engelleme anı dikey çizgilerle), CPU zaman serisi, tablo doluluğu grafiği.
+4. **Grafikler:** confusion matrix, ROC eğrileri, model karşılaştırma bar grafiği, dedektör × saldırı türü tespit tablosu, mitigation latency kutu grafiği, bant genişliği, RTT ve bağlantı kurma süresi zaman serisi (saldırı başlangıcı ve engelleme anı dikey çizgilerle), CPU zaman serisi, tablo doluluğu grafiği.
 
 **Çıktı:** `experiments/results/` altında grafikler ve metrik tabloları.
 
@@ -298,7 +300,7 @@ Ayrıntılı kurulum: [docs/ortam_kurulumu.md](docs/ortam_kurulumu.md).
 | Ryu kurulumu veya açılışı başarısız | `pip install ryu` derleme hatası, `ryu-manager` açılırken import hatası | Eski setuptools + `--no-build-isolation`, `eventlet==0.30.2`; çalışan sürüm setini `requirements.txt`'ye sabitleme ve ekipte yalnızca onu kullanma |
 | Python 3.9 bulunamıyor | deadsnakes PPA'da paket yok | `uv` ile Python 3.9 kurulumu (kurulum rehberindeki yedek yol) |
 | Model kontrolcüde açılmıyor | `joblib.load` sürüm uyarısı veya hatası | Eğitim ve kontrolcü aynı `.venv`'de; `requirements.txt` sabit |
-| Tablo şişirme etkisiz | Kural sayısı artıyor ama meşru trafik etkilenmiyor | `flow_limit` ayarını kontrol etme; 5'li eşlemenin aktif olduğunu `dump-flows` ile doğrulama |
+| Tablo şişirme etkisiz | Kural sayısı artıyor ama meşru trafik etkilenmiyor | `flow_limit` ve `controller_rate_limit` ayarlarını kontrol etme (karar 15: yalnızca `flow_limit` varken meşru akışlar kontrolcü üzerinden iletilir ve etki görünmez); 5'li eşlemenin aktif olduğunu `dump-flows` ile doğrulama |
 | Kısa akışlar sorguda görünmüyor | SYN darbesi verisi neredeyse boş | `OFPFF_SEND_FLOW_REM` + `EventOFPFlowRemoved` anında işleme |
 | Darbeli saldırı onay kuralını geçemiyor | SYN darbesi tespit ediliyor ama engellenmiyor | Zaman pencereli onay (son 30 s'de 2 tespit), pencere süresini ayarlama |
 | Veri sızıntısı nedeniyle şişkin F1 | Offline F1 %99, canlı test çok kötü | Koşu bazlı bölme, IP ve port özniteliklerini çıkarma |

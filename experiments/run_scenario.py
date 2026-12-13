@@ -9,7 +9,7 @@ Root gerekir (Mininet). Kontrolcü ÖNCEDEN açık olmalı; bu betik yönetmez:
     sudo mn -c
     sudo python3 experiments/run_scenario.py --scenario traffic/scenarios/02_syn_pulse.yaml
 
-Yaptığı: ağı kurar ve flow_limit uygular -> kurban/sunuculara (legit.targets)
+Yaptığı: ağı kurar, flow_limit ve controller_rate_limit uygular -> kurban/sunuculara (legit.targets)
 hizmetleri açar -> meşru istemcileri başlatır -> her saldırıyı start anında
 başlatır -> varsa probe ile (iperf3 + ping) savunmasız etkiyi kaydeder -> süre
 dolunca durdurur. Saldırı dilimleri attack_log.csv'ye yazılır (attacker host'un
@@ -58,8 +58,10 @@ def run(sc, net, repo_dir, attack_log_path, results_dir, duration_override=None)
         pc, pt = sc["probe"]["client"], sc["probe"]["target"]
         tip = roles.HOSTS[pt]["ip"]
         base = os.path.join(results_dir, sc["name"])
+        # -D: her satır "[<unix_ts>] 64 bytes ... time=X ms"; attack_log.csv ile
+        # hizalamak için gerekli (saldırı pencereleri Unix zaman damgasıyla).
         procs.append(("probe-ping", hosts[pc].popen(
-            ["ping", "-i", "1", "-w", str(int(duration)), tip],
+            ["ping", "-D", "-i", "1", "-w", str(int(duration)), tip],
             stdout=open(base + "_ping.txt", "w"))))
         # Her saniye yeni bir TCP bağlantısı kurup süresini ölç. Satır biçimi:
         #   <unix_ts> <time_connect_s> <http_code>  (bağlanamazsa code=000)
@@ -152,7 +154,11 @@ def main(argv=None):
     try:
         net.start()
         topology.apply_flow_limit(roles.SWITCH_DPIDS, sc["flow_limit"])
-        _log("ağ hazır, flow_limit=%s" % sc["flow_limit"])
+        topology.apply_controller_rate_limit(
+            roles.SWITCH_DPIDS, sc["controller_rate_limit"],
+            topology.ovs_config.DEFAULT_CONTROLLER_BURST_LIMIT)
+        _log("ağ hazır, flow_limit=%s controller_rate_limit=%s"
+             % (sc["flow_limit"], sc["controller_rate_limit"]))
         run(sc, net, REPO_DIR, args.attack_log, args.results_dir, args.duration)
     finally:
         net.stop()
