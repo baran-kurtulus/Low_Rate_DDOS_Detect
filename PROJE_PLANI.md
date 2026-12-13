@@ -219,6 +219,8 @@ Ayrıntılı kurulum: [docs/ortam_kurulumu.md](docs/ortam_kurulumu.md).
 
 **Çıktı:** `stats_collector.py`, `features.py`, `detectors.py` (eşik), ham CSV logları, etiketleme betiği, çalışan iskelet.
 
+**Uygulama notu (H5):** Tasarım `docs/superpowers/specs/2026-12-13-h5-veri-toplama-design.md`, plan `docs/superpowers/plans/2026-12-13-h5-veri-toplama.md`. Toplayıcı ham sayaçları (`data/raw/<run_id>/raw_*.csv.gz`) ve canlı öznitelikleri (`features_live.csv.gz`) birlikte yazar; `ml/build_features.py` ham kayıttan öznitelikleri yeniden üretir ve canlıyla eşitliğini denetler, böylece öznitelik tanımı değişse de toplama tekrarlanmaz. Etiketleme `ml/label.py` (pencere `[start, end + 14 s]`), birleştirme `ml/prepare_all.py`. Koşu planı `experiments/collect_plan.py` (31 koşu × 720 s; saldırı başına 2 eğitim + 1 test varyantı), sürücü `experiments/collect.py`. Eşik dedektörleri (`detectors.py`, madde 10) toplanan meşru verinin yüzdeliklerinden sonra yazılacak.
+
 ### Adım 6 — Ön işleme ve öznitelik mühendisliği (6. hafta)
 
 1. **Kendi verisi:** Eksik ve sonsuz değerleri temizleyin. Kategorik alanları kodlayın. IP, port, zaman damgası ve `run_id` gibi tanımlayıcıları model girdisinden çıkarın, yoksa model saldırgan IP'sini ezberler.
