@@ -112,8 +112,15 @@ class AttackLogWriter:
         }
         return ep
 
-    def end(self, episode_id, end_ts=None):
+    def end(self, episode_id, end_ts=None, extra_params=None):
+        """Dilimi kapatır. extra_params (ör. gerçekten gönderilen paket sayısı
+        sent=N) başlangıç parametrelerine eklenir; gerçek hız
+        sent / (end_ts - start_ts) ile hesaplanabilir."""
         row = self._open.pop(episode_id)
+        if extra_params:
+            merged = parse_params(row["params"])
+            merged.update(extra_params)
+            row["params"] = format_params(merged)
         row["end_ts"] = "%.6f" % (time.time() if end_ts is None else end_ts)
         self._writer.writerow(row)
         self._fh.flush()
