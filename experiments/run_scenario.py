@@ -58,8 +58,10 @@ def run(sc, net, repo_dir, attack_log_path, results_dir, duration_override=None)
         pc, pt = sc["probe"]["client"], sc["probe"]["target"]
         tip = roles.HOSTS[pt]["ip"]
         base = os.path.join(results_dir, sc["name"])
+        # -D: her satır "[<unix_ts>] 64 bytes ... time=X ms"; attack_log.csv ile
+        # hizalamak için gerekli (saldırı pencereleri Unix zaman damgasıyla).
         procs.append(("probe-ping", hosts[pc].popen(
-            ["ping", "-i", "1", "-w", str(int(duration)), tip],
+            ["ping", "-D", "-i", "1", "-w", str(int(duration)), tip],
             stdout=open(base + "_ping.txt", "w"))))
         # Her saniye yeni bir TCP bağlantısı kurup süresini ölç. Satır biçimi:
         #   <unix_ts> <time_connect_s> <http_code>  (bağlanamazsa code=000)
