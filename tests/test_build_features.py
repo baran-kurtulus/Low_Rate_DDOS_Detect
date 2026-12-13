@@ -97,5 +97,48 @@ class ReplayTest(unittest.TestCase):
         self.assertEqual(len(rs.read_rows(out)), len(rows))
 
 
+try:
+    import pandas as pd
+    HAVE_PANDAS = True
+except ImportError:
+    HAVE_PANDAS = False
+
+
+@unittest.skipUnless(HAVE_PANDAS, "pandas yok")
+class CompareFramesTest(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self.tmp = os.path.join(self.root, "r1")
+
+    def tearDown(self):
+        shutil.rmtree(self.root)
+
+    def frames(self):
+        drive(CollectorCore(self.tmp, "r1", 1000, 3.0))
+        live = pd.read_csv(os.path.join(self.tmp, rs.FEATURES_LIVE))
+        rep = pd.DataFrame(bf.replay(self.tmp, "r1", 1000), columns=LIVE_FIELDS)
+        return live, rep
+
+    def test_equal_frames_have_no_diff(self):
+        live, rep = self.frames()
+        self.assertEqual(bf.compare_frames(live, rep), [])
+
+    def test_numeric_cell_difference_reported(self):
+        live, rep = self.frames()
+        live.loc[2, "pps"] = 999.0
+        diffs = bf.compare_frames(live, rep)
+        self.assertEqual(len(diffs), 1)
+        self.assertIn("satır 2 sütun pps", diffs[0])
+
+    def test_string_cell_difference_reported(self):
+        live, rep = self.frames()
+        live.loc[0, "source"] = "removed" if rep.loc[0, "source"] == "stats" else "stats"
+        self.assertIn("source", bf.compare_frames(live, rep)[0])
+
+    def test_row_count_difference_reported(self):
+        live, rep = self.frames()
+        self.assertIn("satır sayısı", bf.compare_frames(live.iloc[:-1], rep)[0])
+
+
 if __name__ == "__main__":
     unittest.main()

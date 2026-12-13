@@ -51,16 +51,26 @@ def _load_stats(run_dir):
 
 
 def prepare(raw_root, out_dir):
-    frames, summary = [], []
+    """Koşular tek tek işlenir ve dataset.csv.gz'ye eklenir; bellekte yalnızca
+    o anki koşu ve özet satırları tutulur (31 koşu VM belleğine sığmaz)."""
+    os.makedirs(out_dir, exist_ok=True)
+    dataset = os.path.join(out_dir, "dataset.csv.gz")
+    if os.path.exists(dataset):
+        os.remove(dataset)
+    wrote_header = False
+    summary = []
     for run in _ok_runs(raw_root):
         run_id = run["run_id"]
         run_dir = os.path.join(raw_root, run_id)
         flow_limit = int(run.get("flow_limit") or build_features.DEFAULT_FLOW_LIMIT)
         rows, fx = build_features.replay(run_dir, run_id, flow_limit,
                                          return_extractor=True)
-        live = rs.read_rows(os.path.join(run_dir, rs.FEATURES_LIVE))
-        diffs = build_features.compare(live, rows)
-        info = {"run_id": run_id, "split": run["split"], "n_rows": len(rows),
+        df = pd.DataFrame(rows, columns=LIVE_FIELDS)
+        del rows
+        live = pd.read_csv(os.path.join(run_dir, rs.FEATURES_LIVE))
+        diffs = build_features.compare_frames(live, df)
+        del live
+        info = {"run_id": run_id, "split": run["split"], "n_rows": len(df),
                 "skipped_unknown_location": fx.skipped_unknown_location,
                 "mismatch": bool(diffs)}
         info.update(_load_stats(run_dir))
@@ -68,7 +78,6 @@ def prepare(raw_root, out_dir):
             print("UYUŞMAZLIK %s: %s" % (run_id, diffs[0]))
             summary.append(info)
             continue
-        df = pd.DataFrame(rows, columns=LIVE_FIELDS)
         log_path = os.path.join(run_dir, "attack_log.csv")
         episodes = attack_log.read_episodes(log_path) if os.path.exists(log_path) else []
         df = label.label_frame(df, episodes, roles.ATTACKER_IPS)
@@ -78,17 +87,16 @@ def prepare(raw_root, out_dir):
                     n_minus1=int((df["label"] == -1).sum()),
                     n_side_effect=int(df["attack_side_effect"].sum()))
         summary.append(info)
-        frames.append(df)
+        df.to_csv(dataset, mode="a", header=not wrote_header, index=False,
+                  compression="gzip")
+        wrote_header = True
+        del df
 
-    os.makedirs(out_dir, exist_ok=True)
     cols = ["run_id", "split", "n_rows", "n_attack", "n_legit", "n_minus1",
             "n_side_effect", "skipped_unknown_location", "cpu_mean", "cpu_max",
             "cycle_ms_p95", "mismatch"]
     summary_df = pd.DataFrame(summary, columns=cols)
     summary_df.to_csv(os.path.join(out_dir, "collection_summary.csv"), index=False)
-    if frames:
-        pd.concat(frames, ignore_index=True).to_csv(
-            os.path.join(out_dir, "dataset.csv.gz"), index=False)
     return summary_df
 
 

@@ -97,6 +97,37 @@ def compare(live, replayed, tol=1e-9):
     return diffs
 
 
+def compare_frames(live, replayed, tol=1e-9):
+    """compare() ile aynı anlam, pandas DataFrame üzerinde (büyük koşularda
+    dict listesinden çok daha az bellek). Boş hücre = NaN = None."""
+    import numpy as np
+    import pandas as pd
+    if len(live) != len(replayed):
+        return ["satır sayısı farklı: canlı=%d oynatma=%d" % (len(live), len(replayed))]
+    live = live.reset_index(drop=True)
+    replayed = replayed.reset_index(drop=True)
+    diffs = []
+    for col in sorted(set(live.columns) | set(replayed.columns)):
+        if col not in live.columns or col not in replayed.columns:
+            diffs.append("sütun %s yalnızca bir tarafta" % col)
+            continue
+        a, b = live[col], replayed[col]
+        an = pd.to_numeric(a, errors="coerce")
+        bn = pd.to_numeric(b, errors="coerce")
+        num = an.notna() & bn.notna()
+        close = np.isclose(an.to_numpy(dtype=float), bn.to_numpy(dtype=float),
+                           rtol=tol, atol=tol)
+        bad_num = num.to_numpy() & ~close
+        sa = a.where(a.notna(), "").astype(str)
+        sb = b.where(b.notna(), "").astype(str)
+        bad_str = (~num).to_numpy() & (sa != sb).to_numpy()
+        for i in np.flatnonzero(bad_num | bad_str):
+            diffs.append("satır %d sütun %s: canlı=%s oynatma=%s" % (i, col, a[i], b[i]))
+            if len(diffs) >= MAX_DIFFS:
+                return diffs
+    return diffs
+
+
 def _flow_limit_from_scenario(run_dir):
     path = os.path.join(run_dir, "scenario.yaml")
     if not os.path.exists(path):
