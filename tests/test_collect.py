@@ -176,6 +176,63 @@ class CollectTest(unittest.TestCase):
         self.assertTrue(os.path.exists(os.path.join(self.tmp, "pilot", "runs.csv")))
         self.assertFalse(os.path.exists(os.path.join(self.tmp, "runs.csv")))
 
+    def test_timeout_survives_permission_error_on_signal(self):
+        r = FakeRunner(scenario_timeout=True)
+        orig = r.Popen
+
+        def popen(cmd, **kw):
+            proc = orig(cmd, **kw)
+            if proc.name == "scenario":
+                def deny():
+                    raise PermissionError(1, "Operation not permitted")
+                proc.terminate = deny
+                proc.kill = deny
+            return proc
+        r.Popen = popen
+        row = self.run_one(r)
+        self.assertEqual(row["status"], "timeout")
+        mn_c = [e for e in r.log if e == ("run", ["sudo", "-n", "/usr/bin/mn", "-c"])]
+        self.assertEqual(len(mn_c), 2)
+
+    def test_run_plan_continues_after_exception(self):
+        calls = []
+        orig = collect.run_one
+
+        def boom(spec, root, **kw):
+            calls.append(spec)
+            if len(calls) == 1:
+                raise OSError("disk dolu")
+            return orig(spec, root, runner=FakeRunner(), sleep=lambda s: None)
+        collect.run_one = boom
+        try:
+            rows = collect.run_plan([SPEC, SPEC._replace(repeat=2)], self.tmp,
+                                    runner=FakeRunner(), sleep=lambda s: None)
+        finally:
+            collect.run_one = orig
+        self.assertEqual([r["status"] for r in rows], ["error", "ok"])
+        with open(os.path.join(self.tmp, "runs.csv"), newline="") as fh:
+            self.assertEqual([r["status"] for r in csv.DictReader(fh)], ["error", "ok"])
+
+    def test_ryu_died_during_run_is_failed(self):
+        r = FakeRunner()
+        orig = r.Popen
+
+        def popen(cmd, **kw):
+            proc = orig(cmd, **kw)
+            if proc.name == "scenario":
+                ryu = [p for p in self._procs if p.name == "ryu"][0]
+                real_wait = proc.wait
+
+                def wait(timeout=None):
+                    ryu.returncode = 1  # koşu sırasında Ryu çöktü
+                    return real_wait(timeout)
+                proc.wait = wait
+            self._procs.append(proc)
+            return proc
+        self._procs = []
+        r.Popen = popen
+        self.assertEqual(self.run_one(r)["status"], "failed")
+
 
 if __name__ == "__main__":
     unittest.main()

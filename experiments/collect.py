@@ -90,22 +90,34 @@ def _write_scenario(path, sc):
         yaml.safe_dump(sc, fh, sort_keys=False, allow_unicode=True)
 
 
+def _signal(proc, fn, name):
+    """Sinyal gönderir; izin yoksa (sudo ile başlayan root süreci) loglar."""
+    try:
+        fn()
+        return True
+    except OSError as exc:
+        _log("%s'e sinyal gönderilemedi (%s); temizliği mn -c yapacak" % (name, exc))
+        return False
+
+
 def _stop(proc, sig, timeout, name):
     if proc.poll() is not None:
         return
     if sig == signal.SIGTERM:
-        proc.terminate()
+        sent = _signal(proc, proc.terminate, name)
     else:
-        proc.send_signal(sig)
+        sent = _signal(proc, lambda: proc.send_signal(sig), name)
+    if not sent:
+        return
     try:
         proc.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
         _log("%s kapanmadı, öldürülüyor" % name)
-        proc.kill()
-        try:
-            proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            pass
+        if _signal(proc, proc.kill, name):
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
 
 
 def run_one(spec, out_root, runner=subprocess, sleep=time.sleep, now=time.time,
@@ -155,7 +167,11 @@ def run_one(spec, out_root, runner=subprocess, sleep=time.sleep, now=time.time,
                 row["status"] = "timeout"
                 return row
             raw = os.path.join(out_dir, "raw_flows.csv.gz")
-            if rc == 0 and os.path.exists(raw) and os.path.getsize(raw) > 0:
+            ryu_alive = ryu.poll() is None
+            if not ryu_alive:
+                _log("Ryu koşu sırasında kapandı (%s); veri eksik" % run_id)
+            if (rc == 0 and ryu_alive and os.path.exists(raw)
+                    and os.path.getsize(raw) > 0):
                 row["status"] = "ok"
             else:
                 _log("başarısız: %s (çıkış=%s)" % (run_id, rc))
@@ -171,9 +187,17 @@ def run_plan(specs, out_root, runner=subprocess, sleep=time.sleep, pilot=False):
     rows = []
     for i, spec in enumerate(specs):
         _log("koşu %d/%d: %s (%s)" % (i + 1, len(specs), spec_label(spec), spec.split))
-        row = run_one(spec, root, runner=runner, sleep=sleep,
-                      duration_override=PILOT_DURATION if pilot else None,
-                      prefix="pilot_" if pilot else "")
+        try:
+            row = run_one(spec, root, runner=runner, sleep=sleep,
+                          duration_override=PILOT_DURATION if pilot else None,
+                          prefix="pilot_" if pilot else "")
+        except Exception as exc:  # 6,5 saatlik koşu tek hatada durmamalı
+            _log("koşu hatası (%s): %r" % (spec_label(spec), exc))
+            runner.run(MN_CLEAN, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            row = {"run_id": "", "kind": spec.kind, "variant": spec.variant,
+                   "repeat": spec.repeat, "split": spec.split,
+                   "seed_base": spec.seed_base, "status": "error",
+                   "git_commit": _git_commit()}
         _append_run(runs_csv, row)
         _log("-> %s %s" % (row["run_id"], row["status"]))
         rows.append(row)
