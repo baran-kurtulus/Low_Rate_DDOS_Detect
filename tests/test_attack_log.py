@@ -53,5 +53,16 @@ class AttackLogTest(unittest.TestCase):
             self.assertEqual(len(lines), 3)  # 1 başlık + 2 satır
 
 
+class EndExtraParamsTest(unittest.TestCase):
+    def test_end_merges_extra_params(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "log.csv")
+            with al.AttackLogWriter(path) as log:
+                ep = log.start(al.TABLE_FLOOD, "10.0.0.9", "10.0.0.1", {"rate": 300})
+                log.end(ep, extra_params={"sent": 2997})
+            rows = list(al.read_episodes(path))
+        self.assertEqual(al.parse_params(rows[0]["params"]), {"rate": "300", "sent": "2997"})
+
+
 if __name__ == "__main__":
     unittest.main()

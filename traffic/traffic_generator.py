@@ -13,7 +13,8 @@ curl, iperf3 ve ping'i alt süreç olarak çağırır.
           (Arka planda bırakmak için host.cmd'de '&' ile başlatın.)
 
   client  Meşru istemciler (h3,h4,h5,h7,h8) üzerinde çalışır. Rastgele
-          aralıklarla hedeflere HTTP, iperf3 ve ping trafiği üretir:
+          aralıklarla hedeflere HTTP, iperf3, ping ve DNS benzeri UDP/53
+          trafiği üretir:
               python3 traffic/traffic_generator.py client \\
                   --targets 10.0.0.1,10.0.0.2 --duration 120
 
@@ -27,6 +28,8 @@ import argparse
 import os
 import random
 import signal
+import socket
+import threading
 import subprocess
 import sys
 import time
@@ -45,7 +48,10 @@ DEFAULTS = dict(
     iperf_min_bw=1.0,        # düşük hızlı meşru UDP de olsun diye küçük
     iperf_max_bw=6.0,        # bağlantı 10 Mbit/s; tek akış onu doldurmasın
     ping_interval=1.0,       # sürekli düşük hızlı ICMP (RTT ölçümü de buradan)
+    dns_mean_gap=5.0,        # DNS benzeri UDP/53 sorguları arası ortalama süre
 )
+DNS_QUERY_LEN = (30, 60)     # bayt; gerçek DNS sorgularına yakın
+DNS_REPLY_EXTRA = (40, 200)  # yanıt sorgudan bu kadar büyük (DNS yanıtı gibi)
 
 
 # --------------------------------------------------------------------- sunucu
@@ -58,8 +64,52 @@ def _make_index():
         fh.write(os.urandom(256 * 1024))
 
 
+def udp_echo_serve(sock, stop):
+    """DNS benzeri yanıt: gelen her sorguya sorgudan büyük bir yanıt döner.
+
+    Meşru düşük hızlı UDP trafiği (karar 16 bağlamı): bu olmadan meşru UDP
+    yalnızca iperf3'ten ibaret kalır ve model düşük hızlı her UDP akışını
+    saldırı sayar.
+    """
+    sock.settimeout(0.5)
+    while not stop.is_set():
+        try:
+            data, addr = sock.recvfrom(2048)
+        except socket.timeout:
+            continue
+        except OSError:
+            break
+        extra = os.urandom(random.randint(*DNS_REPLY_EXTRA))
+        try:
+            sock.sendto(data + extra, addr)
+        except OSError:
+            pass
+
+
+def dns_query(target, port=None, timeout=1.0, return_sport=False):
+    """Tek bir DNS benzeri sorgu. Her çağrı yeni soket = yeni kaynak port.
+
+    (gönderilen bayt, alınan bayt[, kaynak port]) döndürür; yanıt yoksa 0.
+    """
+    port = UDP_PORT if port is None else port
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.settimeout(timeout)
+        s.connect((target, port))
+        sport = s.getsockname()[1]
+        query = os.urandom(random.randint(*DNS_QUERY_LEN))
+        sent = s.send(query)
+        try:
+            got = len(s.recv(2048))
+        except (socket.timeout, ConnectionRefusedError):
+            got = 0
+    finally:
+        s.close()
+    return (sent, got, sport) if return_sport else (sent, got)
+
+
 def run_server():
-    """HTTP, iperf3 ve UDP yankı hizmetlerini açar; sinyal gelene dek bekler."""
+    """HTTP, iperf3 ve DNS benzeri UDP hizmetlerini açar; sinyal gelene dek bekler."""
     _make_index()
     procs = []
     procs.append(subprocess.Popen(
@@ -68,11 +118,14 @@ def run_server():
     procs.append(subprocess.Popen(
         ["iperf3", "-s", "-p", str(IPERF_PORT)],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
-    # UDP/53'te gelen paketi geri yollayan basit yankı (socat varsa).
-    if _have("socat"):
-        procs.append(subprocess.Popen(
-            ["socat", "-u", "UDP-RECVFROM:%d,fork" % UDP_PORT, "STDOUT"],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+    # UDP/53: DNS benzeri sorgulara yanıt veren yankı (önceki socat -u yalnızca
+    # dinliyordu, yanıt dönmüyordu).
+    udp_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    udp_sock.bind(("0.0.0.0", UDP_PORT))
+    udp_stop = threading.Event()
+    udp_thread = threading.Thread(target=udp_echo_serve, args=(udp_sock, udp_stop),
+                                  daemon=True)
+    udp_thread.start()
 
     print("server: HTTP:%d iperf3:%d UDP:%d açık" % (HTTP_PORT, IPERF_PORT, UDP_PORT),
           flush=True)
@@ -86,6 +139,9 @@ def run_server():
         while not stop["flag"]:
             time.sleep(0.5)
     finally:
+        udp_stop.set()
+        udp_thread.join(2)
+        udp_sock.close()
         for p in procs:
             p.terminate()
         for p in procs:
@@ -142,6 +198,7 @@ def run_client(targets, duration, cfg, seed=None):
     pings = _ping_loop(targets, cfg["ping_interval"], deadline)
     next_http = time.time() + random.expovariate(1.0 / cfg["http_mean_gap"])
     next_iperf = time.time() + random.expovariate(1.0 / cfg["iperf_mean_gap"])
+    next_dns = time.time() + random.expovariate(1.0 / cfg["dns_mean_gap"])
     try:
         while time.time() < deadline:
             now = time.time()
@@ -151,6 +208,9 @@ def run_client(targets, duration, cfg, seed=None):
             if now >= next_iperf and _have("iperf3"):
                 _iperf_session(random.choice(targets), cfg)
                 next_iperf = time.time() + random.expovariate(1.0 / cfg["iperf_mean_gap"])
+            if time.time() >= next_dns:
+                dns_query(random.choice(targets))
+                next_dns = time.time() + random.expovariate(1.0 / cfg["dns_mean_gap"])
             time.sleep(0.1)
     finally:
         for p in pings:
