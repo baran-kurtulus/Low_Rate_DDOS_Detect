@@ -71,7 +71,7 @@
 
 ---
 
-### Görev 1: `controller/features.py` — öznitelik çıkarıcı
+### Task 1 (Görev 1): `controller/features.py` — öznitelik çıkarıcı
 
 **Dosyalar:**
 - Oluştur: `controller/features.py`
@@ -208,7 +208,7 @@ git commit -m "Öznitelik çıkarıcı (features.py) eklendi"
 
 ---
 
-### Görev 2: Ham şema ve toplayıcı çekirdeği
+### Task 2 (Görev 2): Ham şema ve toplayıcı çekirdeği
 
 **Dosyalar:**
 - Oluştur: `controller/raw_schema.py`, `controller/collector_core.py`
@@ -284,7 +284,7 @@ def test_parse_flow_row_restores_types_and_none(self):
 
 ---
 
-### Görev 3: Yeniden oynatma ve eşitlik testi
+### Task 3 (Görev 3): Yeniden oynatma ve eşitlik testi
 
 **Dosyalar:**
 - Oluştur: `ml/build_features.py`
@@ -336,7 +336,7 @@ def test_check_cli_exit_code_on_mismatch(self):
 
 ---
 
-### Görev 4: `controller/stats_collector.py` — Ryu bağdaştırıcısı
+### Task 4 (Görev 4): `controller/stats_collector.py` — Ryu bağdaştırıcısı
 
 **Dosyalar:**
 - Oluştur: `controller/stats_collector.py`
@@ -416,7 +416,7 @@ class FlowRecordTest(unittest.TestCase):
 
 ---
 
-### Görev 5: `ml/label.py` — etiketleme
+### Task 5 (Görev 5): `ml/label.py` — etiketleme
 
 **Dosyalar:**
 - Oluştur: `ml/label.py`
@@ -457,7 +457,7 @@ def test_two_attackers_overlap_mixed(self):                        # h6 syn + h9
 
 ---
 
-### Görev 6: Koşu planı ve `run_scenario` parametreleri
+### Task 6 (Görev 6): Koşu planı ve `run_scenario` parametreleri
 
 **Dosyalar:**
 - Oluştur: `experiments/collect_plan.py`
@@ -543,7 +543,7 @@ def test_run_scenario_seed_base_and_run_id_args(self):
 
 ---
 
-### Görev 7: `experiments/collect.py` — gözetimsiz sürücü
+### Task 7 (Görev 7): `experiments/collect.py` — gözetimsiz sürücü
 
 **Dosyalar:**
 - Oluştur: `experiments/collect.py`
@@ -591,7 +591,7 @@ def test_resume_skips_done(self):  # main(["--resume", "--dry-run"]) çıktısı
 
 ---
 
-### Görev 8: `ml/prepare_all.py` — veri setini birleştirme ve özet
+### Task 8 (Görev 8): `ml/prepare_all.py` — veri setini birleştirme ve özet
 
 **Dosyalar:**
 - Oluştur: `ml/prepare_all.py`
@@ -626,7 +626,7 @@ def test_resume_skips_done(self):  # main(["--resume", "--dry-run"]) çıktısı
 
 ---
 
-### Görev 9: Deneme koşusu ve belgeler
+### Task 9 (Görev 9): Deneme koşusu ve belgeler
 
 **Dosyalar:**
 - Değiştir: `CLAUDE.md` ("Sık kullanılan komutlar" bölümüne toplama ve hazırlama komutları), `PROJE_PLANI.md` (Adım 5'e uygulama notu)
