@@ -10,7 +10,7 @@ SDN'de OpenFlow akış istatistikleri ve hafif makine öğrenmesi ile düşük o
 - Ayrıntılı yol haritası: [PROJE_PLANI.md](PROJE_PLANI.md). Hangi haftada ne yapılacağını oradan kontrol et.
 - Öneri formu: `502631003_502631010_502631022.docx`. İlk sunum: `ilk_sunum_sdn_lowrate_ddos.pdf`
 
-Başarı ölçütleri: düşük oranlı saldırıda F1 ≥ %75, mitigation latency (saldırı başlangıcı → DROP kuralı) < 10 s, engelleme sonrası meşru trafiğin bant genişliği ve RTT'sinin, SYN darbesi ve tablo şişirmede ayrıca yeni TCP bağlantısı kurma süresinin normale dönmesi (bu iki saldırı kurulu akışları değil yeni bağlantıları etkiler; `PROJE_PLANI.md` karar 15).
+Başarı ölçütleri: düşük oranlı saldırıda F1 ≥ %75, mitigation latency (saldırı başlangıcı → DROP kuralı) < 10 s, engelleme sonrası meşru trafiğin bant genişliği ve RTT'sinin, SYN darbesi ve tablo şişirmede ayrıca yeni TCP bağlantısı kurma süresinin normale dönmesi (bu iki saldırı kurulu akışları değil yeni bağlantıları etkiler; `PROJE_PLANI.md` karar 15). Yavaş UDP ve düşük oranlı ICMP ağ metriklerini etkilemeyen gizli saldırılardır; bu ölçüt onlara uygulanmaz (karar 16).
 
 Kapsam dışı: derin paket incelemesi (DPI), çoklu kontrolcü, fiziksel anahtarlayıcı.
 
