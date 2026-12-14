@@ -32,6 +32,7 @@ sys.path.insert(0, os.path.join(REPO_DIR, "topology"))
 from ryu.controller import ofp_event  # noqa: E402
 from ryu.controller.handler import MAIN_DISPATCHER, set_ev_cls  # noqa: E402
 from ryu.lib import hub  # noqa: E402
+from ryu.ofproto import ofproto_v1_3  # noqa: E402
 
 import roles  # noqa: E402
 from base_switch import PRIORITY_DROP, delete_source_mod, drop_mod  # noqa: E402
@@ -89,7 +90,8 @@ class SDNIPSController(StatsCollector):
         now = time.time()
         for f in flows:
             if f["priority"] == PRIORITY_DROP:
-                self.ips.on_drop_stats(now, f["ipv4_src"], f["ip_proto"], f["packet_count"])
+                self.ips.on_drop_stats(now, f["ipv4_src"], f["ip_proto"], f["packet_count"],
+                                       dpid=dpid)
         if self.detector is not None:
             for b in self.ips.on_rows(rows):
                 self._apply_block(b)
@@ -118,6 +120,7 @@ class SDNIPSController(StatsCollector):
         key = (block.src, block.proto)
         loc = self.ip_to_location.get(block.src)
         dps = list(self.datapaths.values())
+        self._forget_xids(key)
         for dp in dps:
             dp.send_msg(delete_source_mod(dp, block.src, block.proto))
         edge = self.datapaths.get(loc[0]) if loc else None
@@ -132,16 +135,25 @@ class SDNIPSController(StatsCollector):
                          else "ENGELLENDİ", block.src, block.proto,
                          edge.id if edge is not None else "tümü", block.score)
 
+    def _forget_xids(self, key):
+        self._drop_xids = {k: v for k, v in self._drop_xids.items() if v != key}
+
     def _on_flow_removed_raw(self, dpid, flow, msg):
         if flow["priority"] != PRIORITY_DROP:
             return
+        # Kendi silme mesajımızın (yenileme sırasında diğer anahtarlayıcılardaki
+        # DROP'lar) sonucu: karar konusu değil; aksi hâlde yenileme kendini besler.
+        if msg is not None and msg.reason == ofproto_v1_3.OFPRR_DELETE:
+            return
         now = time.time()
         src, proto = flow["ipv4_src"], flow["ip_proto"]
-        decision = self.ips.on_drop_removed(now, src, proto, flow["packet_count"])
+        decision = self.ips.on_drop_removed(now, src, proto, flow["packet_count"],
+                                            dpid=dpid)
         if decision == "renew":
             self._apply_block(Block(src, proto, now, None), renew=True)
         elif decision == "unblock":
             self.blocked_sources.discard((src, proto))
+            self._forget_xids((src, proto))
             self.logger.info("engel kalktı: %s proto=%s", src, proto)
 
     # ------------------------------------------------------------- günlük

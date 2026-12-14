@@ -184,9 +184,34 @@ class ControllerTest(unittest.TestCase):
         self.assertEqual(self.kinds(c.datapaths[3]), ["del", "drop"])
         self.assertEqual(c.ips._log[-1]["detail"], "location_unknown")
 
-    def drop_removed(self, c, ts_count):
+    def drop_removed(self, c, ts_count, reason=None, dpid=3):
         flow = {"priority": 100, "ipv4_src": ATT, "ip_proto": 17, "packet_count": ts_count}
-        c._on_flow_removed_raw(3, flow, None)
+        reason = ofp.OFPRR_HARD_TIMEOUT if reason is None else reason
+        c._on_flow_removed_raw(dpid, flow, SimpleNamespace(reason=reason))
+
+    def test_delete_reason_drop_removed_ignored(self):
+        c, m = self.make()
+        c._apply_block(m.Block(ATT, 17, 100.0, 0.9))
+        c.ips.on_drop_stats(100.0, ATT, 17, 2, dpid=3)
+        self.drop_removed(c, 50, reason=ofp.OFPRR_DELETE)
+        self.assertEqual(self.kinds(c.datapaths[3]), ["del", "drop"])
+        self.assertIn((ATT, 17), c.blocked_sources)
+        self.assertIn((ATT, 17), c.ips._drops)
+
+    def test_unknown_location_renew_does_not_storm(self):
+        c, m = self.make(location={})
+        c._apply_block(m.Block(ATT, 17, 100.0, 0.9))
+        c.ips.on_drop_stats(100.0, ATT, 17, 3, dpid=1)
+        self.drop_removed(c, 9, dpid=1)                     # süre doldu, sayaç arttı -> yenile
+        self.drop_removed(c, 0, reason=ofp.OFPRR_DELETE, dpid=3)  # yenilemenin sildiği kural
+        self.assertEqual(self.kinds(c.datapaths[1]), ["del", "drop", "del", "drop"])
+        self.assertEqual(self.kinds(c.datapaths[3]), ["del", "drop", "del", "drop"])
+
+    def test_drop_xids_pruned_on_renew(self):
+        c, m = self.make()
+        for i in range(5):
+            c._apply_block(m.Block(ATT, 17, 100.0 + i, None), renew=i > 0)
+        self.assertEqual(len(c._drop_xids), 1)
 
     def test_drop_removed_renew(self):
         c, m = self.make()
@@ -211,7 +236,7 @@ class ControllerTest(unittest.TestCase):
         c._apply_block(m.Block(ATT, 17, 0.0, 0.9))
         c._on_poll_rows(3, [{"priority": 100, "ipv4_src": ATT, "ip_proto": 17,
                              "packet_count": 7}], [])
-        self.assertEqual(c.ips._drops[(ATT, 17)]["last_count"], 7)
+        self.assertEqual(c.ips._drops[(ATT, 17)]["counts"][3], 7)
 
 
 @unittest.skipUnless(HAVE_RYU, "Ryu yok (sistem Python'u)")

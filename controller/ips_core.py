@@ -35,7 +35,7 @@ class IPSCore(object):
         self.whitelist = frozenset(whitelist)
         self.renew_window_s = renew_window_s
         self.confirm = ConfirmWindow(window_s, min_detections)
-        self._drops = {}   # (src, proto) -> {"last_count", "last_grow_ts"}
+        self._drops = {}   # (src, proto) -> {"counts": {dpid: sayaç}, "last_grow_ts"}
         self._log = []
 
     # ------------------------------------------------------------------ günlük
@@ -96,24 +96,26 @@ class IPSCore(object):
     def mark_blocked(self, block, dpid, renew=False, detail=None):
         key = (block.src, block.proto)
         self.confirm.blocked.add(key)
-        self._drops[key] = {"last_count": 0, "last_grow_ts": block.ts}
+        self._drops[key] = {"counts": {}, "last_grow_ts": block.ts}
         self.log(block.ts, "renew" if renew else "block", block.src, block.proto,
                  dpid, block.score, detail)
 
-    def on_drop_stats(self, ts, src, proto, packet_count):
+    def on_drop_stats(self, ts, src, proto, packet_count, dpid=None):
+        """Sayaç anahtarlayıcı başına izlenir (konum bilinmiyorsa DROP birden
+        çok anahtarlayıcıdadır; sayaçları birbirinin üzerine yazılmamalı)."""
         d = self._drops.get((src, proto))
         if d is None:
             return
-        if packet_count > d["last_count"]:
+        if packet_count > d["counts"].get(dpid, 0):
             d["last_grow_ts"] = ts
-        d["last_count"] = packet_count
+        d["counts"][dpid] = packet_count
 
-    def on_drop_removed(self, ts, src, proto, packet_count):
+    def on_drop_removed(self, ts, src, proto, packet_count, dpid=None):
         key = (src, proto)
         d = self._drops.pop(key, None)
         if d is None:
             return "unknown"
-        if (packet_count > d["last_count"]
+        if (packet_count > d["counts"].get(dpid, 0)
                 or ts - d["last_grow_ts"] <= self.renew_window_s):
             return "renew"
         self.confirm.unblock(key)

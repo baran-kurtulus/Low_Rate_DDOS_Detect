@@ -133,6 +133,14 @@ class IPSCoreTest(unittest.TestCase):
         self.assertEqual(self.core.on_rows([row(210.0)]), [])
         self.assertEqual(len(self.core.on_rows([row(213.0)])), 1)
 
+    def test_drop_counts_tracked_per_switch(self):
+        b = self.block()
+        self.core.on_drop_stats(120.0, b.src, b.proto, 5, dpid=3)
+        self.core.on_drop_stats(121.0, b.src, b.proto, 0, dpid=1)
+        # dpid 3'ün son sayacı 5; başka anahtarlayıcının 0'ı onu sıfırlamamalı
+        self.assertEqual(self.core.on_drop_removed(170.0, b.src, b.proto, 5, dpid=3),
+                         "unblock")
+
     def test_unknown_drop_removed(self):
         self.assertEqual(self.core.on_drop_removed(100.0, ATT, 17, 3), "unknown")
 
