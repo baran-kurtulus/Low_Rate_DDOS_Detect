@@ -13,8 +13,9 @@ L2 kurala eth_type eklenir; eklenmezse IPv4 paketleri de L2 kurala takılır ve
 Normal kurallar: idle_timeout=10, hard_timeout=0, OFPFF_SEND_FLOW_REM, öncelik
 1-10. Öncelik 100 DROP kurallarına ayrılmıştır (sdn_ips_controller).
 
-sdn_ips_controller bu sınıfı genişletir; engellenen kaynaklar `blocked_sources`
-kümesine eklenince onlar için yeni yönlendirme kuralı yazılmaz.
+sdn_ips_controller bu sınıfı genişletir; engellenen (ipv4_src, ip_proto)
+çiftleri `blocked_sources` kümesine eklenince onlar için yeni yönlendirme kuralı
+yazılmaz. Aynı kaynağın başka protokoldeki trafiği etkilenmez.
 """
 
 import time
@@ -30,6 +31,29 @@ HARD_TIMEOUT = 0
 PRIORITY_TABLE_MISS = 0
 PRIORITY_L2 = 1
 PRIORITY_IP = 10
+PRIORITY_DROP = 100
+
+
+def _source_match(parser, src, proto):
+    return parser.OFPMatch(eth_type=ether_types.ETH_TYPE_IP, ipv4_src=src, ip_proto=proto)
+
+
+def delete_source_mod(dp, src, proto):
+    """Kaynağın bu protokoldeki tüm kurallarını (her öncelik, her tablo) siler."""
+    ofp, parser = dp.ofproto, dp.ofproto_parser
+    return parser.OFPFlowMod(datapath=dp, command=ofp.OFPFC_DELETE,
+                             table_id=ofp.OFPTT_ALL, out_port=ofp.OFPP_ANY,
+                             out_group=ofp.OFPG_ANY,
+                             match=_source_match(parser, src, proto))
+
+
+def drop_mod(dp, src, proto, hard_timeout):
+    """Akış bazlı DROP: boş instructions, priority 100, hard_timeout."""
+    ofp, parser = dp.ofproto, dp.ofproto_parser
+    return parser.OFPFlowMod(datapath=dp, priority=PRIORITY_DROP,
+                             match=_source_match(parser, src, proto), instructions=[],
+                             idle_timeout=0, hard_timeout=hard_timeout,
+                             flags=ofp.OFPFF_SEND_FLOW_REM)
 
 
 class BaseSwitch(app_manager.RyuApp):
@@ -46,7 +70,7 @@ class BaseSwitch(app_manager.RyuApp):
         self.ip_to_location = {}
         self.packet_in_count = {}      # dpid -> toplam PacketIn (telemetri okur)
         self.table_full_errors = {}    # dpid -> OFPFMFC_TABLE_FULL sayısı
-        self.blocked_sources = set()   # engellenen ipv4_src'ler
+        self.blocked_sources = set()   # engellenen (ipv4_src, ip_proto) çiftleri
 
     # ------------------------------------------------------------------ kurulum
     @set_ev_cls(ofp_event.EventOFPSwitchFeatures, CONFIG_DISPATCHER)
@@ -111,7 +135,7 @@ class BaseSwitch(app_manager.RyuApp):
         ip_pkt = pkt.get_protocol(ipv4.ipv4)
         if ip_pkt is not None:
             self.ip_to_location.setdefault(ip_pkt.src, (dp.id, in_port))
-            if ip_pkt.src in self.blocked_sources:
+            if (ip_pkt.src, ip_pkt.proto) in self.blocked_sources:
                 return  # engellenen kaynak: kural yazma, paketi iletme
 
         actions = [parser.OFPActionOutput(out_port)]
