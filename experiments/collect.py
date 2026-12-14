@@ -29,6 +29,8 @@ import collect_plan as plan  # noqa: E402
 
 RYU_MANAGER = os.path.join(REPO_DIR, ".venv", "bin", "ryu-manager")
 COLLECTOR_APP = os.path.join(REPO_DIR, "controller", "stats_collector.py")
+IPS_APP = os.path.join(REPO_DIR, "controller", "sdn_ips_controller.py")
+DETECTORS = ("ml", "threshold_volume", "threshold_flow", "none")
 RUN_SCENARIO = os.path.join(REPO_DIR, "experiments", "run_scenario.py")
 MN_CLEAN = ["sudo", "-n", "/usr/bin/mn", "-c"]
 SUDO_PY = ["sudo", "-n", "/usr/bin/python3"]
@@ -121,7 +123,7 @@ def _stop(proc, sig, timeout, name):
 
 
 def run_one(spec, out_root, runner=subprocess, sleep=time.sleep, now=time.time,
-            duration_override=None, prefix=""):
+            duration_override=None, prefix="", detector=None):
     sc = plan.scenario_dict(spec.kind, spec.variant)
     run_id = prefix + make_run_id(spec, now())
     out_dir = os.path.join(out_root, run_id)
@@ -140,9 +142,13 @@ def run_one(spec, out_root, runner=subprocess, sleep=time.sleep, now=time.time,
 
     env = dict(os.environ, LOWRATE_RUN_ID=run_id, LOWRATE_OUT_DIR=out_dir,
                LOWRATE_FLOW_LIMIT=str(sc["flow_limit"]))
+    app = COLLECTOR_APP
+    if detector is not None:   # H8: canlı tespit ve engelleme
+        env["LOWRATE_DETECTOR"] = detector
+        app = IPS_APP
     with open(os.path.join(out_dir, "ryu.log"), "w") as ryu_log, \
             open(os.path.join(out_dir, "run.log"), "w") as run_log:
-        ryu = runner.Popen([RYU_MANAGER, COLLECTOR_APP], env=env, cwd=REPO_DIR,
+        ryu = runner.Popen([RYU_MANAGER, app], env=env, cwd=REPO_DIR,
                            stdout=ryu_log, stderr=subprocess.STDOUT)
         try:
             sleep(RYU_STARTUP_S)
@@ -181,7 +187,8 @@ def run_one(spec, out_root, runner=subprocess, sleep=time.sleep, now=time.time,
             row["end_ts"] = "%.3f" % now()
 
 
-def run_plan(specs, out_root, runner=subprocess, sleep=time.sleep, pilot=False):
+def run_plan(specs, out_root, runner=subprocess, sleep=time.sleep, pilot=False,
+             detector=None):
     root = os.path.join(out_root, "pilot") if pilot else out_root
     runs_csv = os.path.join(root, "runs.csv")
     rows = []
@@ -190,7 +197,7 @@ def run_plan(specs, out_root, runner=subprocess, sleep=time.sleep, pilot=False):
         try:
             row = run_one(spec, root, runner=runner, sleep=sleep,
                           duration_override=PILOT_DURATION if pilot else None,
-                          prefix="pilot_" if pilot else "")
+                          prefix="pilot_" if pilot else "", detector=detector)
         except Exception as exc:  # 6,5 saatlik koşu tek hatada durmamalı
             _log("koşu hatası (%s): %r" % (spec_label(spec), exc))
             runner.run(MN_CLEAN, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -211,28 +218,30 @@ def main(argv=None):
     p.add_argument("--resume", action="store_true")
     p.add_argument("--only", default=None)
     p.add_argument("--dry-run", action="store_true")
-    p.add_argument("--pilot", action="store_true")
+    p.add_argument("--pilot", action="store_true",
+                   help="kısa koşu (%d s); --only verilirse eşleşen plan koşuları" % PILOT_DURATION)
+    p.add_argument("--detector", choices=DETECTORS, default=None,
+                   help="verilirse Ryu uygulaması sdn_ips_controller (canlı engelleme)")
     args = p.parse_args(argv)
 
-    if args.pilot:
+    if args.pilot and not args.only:
         specs = [PILOT_SPEC]
-        per_run = PILOT_DURATION + OVERHEAD_S
     else:
         specs = plan.build_runs()
-        if args.resume:
+        if args.resume and not args.pilot:
             done = done_keys(os.path.join(args.out, "runs.csv"))
             specs = [s for s in specs if (s.kind, s.variant, s.repeat) not in done]
         if args.only:
             rx = re.compile(args.only)
             specs = [s for s in specs if rx.search(spec_label(s))]
-        per_run = plan.RUN_DURATION + OVERHEAD_S
+    per_run = (PILOT_DURATION if args.pilot else plan.RUN_DURATION) + OVERHEAD_S
 
     for s in specs:
         print("  %s [%s] seed_base=%d" % (spec_label(s), s.split, s.seed_base))
     print("%d koşu, tahmini %.1f saat" % (len(specs), len(specs) * per_run / 3600.0))
     if args.dry_run or not specs:
         return 0
-    rows = run_plan(specs, args.out, pilot=args.pilot)
+    rows = run_plan(specs, args.out, pilot=args.pilot, detector=args.detector)
     bad = [r["run_id"] for r in rows if r["status"] != "ok"]
     _log("bitti: %d/%d ok%s" % (len(rows) - len(bad), len(rows),
                                 (", başarısız: " + ", ".join(bad)) if bad else ""))
