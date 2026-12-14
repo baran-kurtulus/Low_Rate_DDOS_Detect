@@ -183,11 +183,17 @@ def _worst_f1(r):
 
 
 def select_model(results):
-    """Tüm testte ve zor koşularda macro_type_f1 >= SELECT_MIN_F1 olanların en
-    hızlısı; hiçbiri sağlamazsa en kötü durumu en iyi olan."""
-    ok = [r for r in results if _worst_f1(r) >= SELECT_MIN_F1]
+    """Tüm testte ve zor koşularda macro_type_f1 >= SELECT_MIN_F1 olan ve hiç
+    yanlış engelleme yapmayanların en hızlısı. F1'i geçen ama hepsi yanlış
+    engelleyen durumda en az yanlış engelleyen (eşitlikte en hızlı); F1'i geçen
+    yoksa en kötü durumu en iyi olan."""
+    passing = [r for r in results if _worst_f1(r) >= SELECT_MIN_F1]
+    ok = [r for r in passing if r.get("false_blocks", 0) == 0]
     if ok:
         return min(ok, key=lambda r: r["inference_ms"])["name"]
+    if passing:
+        return min(passing, key=lambda r: (r.get("false_blocks", 0),
+                                           r["inference_ms"]))["name"]
     return max(results, key=_worst_f1)["name"]
 
 
@@ -271,6 +277,7 @@ def main(argv=None):
         preds[name], scores[name] = pred, score
         ml_results.append({"name": name, "macro_type_f1": r["macro_type_f1"],
                            "hard_macro_type_f1": r["hard_macro_type_f1"],
+                           "false_blocks": r["false_blocks"],
                            "inference_ms": r["inference_ms"]})
 
     selected = select_model(ml_results) if ml_results else None
@@ -290,7 +297,9 @@ def main(argv=None):
                         os.path.join(args.out, "model.joblib"))
         _plots(args.results, y_test, preds, scores, selected)
         best = [r for r in ml_results if r["name"] == selected][0]
-        note = "" if _worst_f1(best) >= SELECT_MIN_F1 else \
+        note = "" if best["false_blocks"] == 0 else \
+            " (UYARI: F1 ölçütünü geçen her model meşru kaynak engelledi)"
+        note = note if _worst_f1(best) >= SELECT_MIN_F1 else \
             " (UYARI: hiçbir model tüm testte ve zor koşularda macro_type_f1 >= %.2f" \
             " sağlamadı)" % SELECT_MIN_F1
         print("seçilen model: %s%s" % (selected, note))

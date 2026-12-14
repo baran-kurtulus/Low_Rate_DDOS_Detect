@@ -62,6 +62,23 @@ class SelectModelTest(unittest.TestCase):
                 "inference_ms": 4.1}]
         self.assertEqual(train.select_model(res), "rf")
 
+    def test_false_blocks_exclude_model(self):
+        import train
+        res = [{"name": "dt", "macro_type_f1": 0.81, "hard_macro_type_f1": 0.86,
+                "false_blocks": 15, "inference_ms": 0.6},
+               {"name": "rf", "macro_type_f1": 0.96, "hard_macro_type_f1": 0.96,
+                "false_blocks": 0, "inference_ms": 5.0},
+               {"name": "xgb", "macro_type_f1": 0.95, "hard_macro_type_f1": 0.95,
+                "false_blocks": 0, "inference_ms": 3.6}]
+        self.assertEqual(train.select_model(res), "xgb")
+
+    def test_all_false_block_picks_fewest(self):
+        import train
+        res = [{"name": "a", "macro_type_f1": 0.9, "false_blocks": 5, "inference_ms": 1.0},
+               {"name": "b", "macro_type_f1": 0.8, "false_blocks": 1, "inference_ms": 9.0},
+               {"name": "c", "macro_type_f1": 0.5, "false_blocks": 0, "inference_ms": 0.1}]
+        self.assertEqual(train.select_model(res), "b")
+
     def test_none_pass_picks_best_worst_case(self):
         import train
         res = [{"name": "a", "macro_type_f1": 0.95, "hard_macro_type_f1": 0.5,

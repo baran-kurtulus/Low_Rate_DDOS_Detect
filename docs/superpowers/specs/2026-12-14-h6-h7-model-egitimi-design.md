@@ -71,8 +71,9 @@ kontrolcü entegrasyonu (H8), canlı deneyler (H9).
    `macro_type_f1` seçilir ve bu durum raporlanır. Gerekçe: ikili F1'i
    table_flood domine eder; tür bazlı ortalama düşük oranlı türleri de
    zorlar. *Güncelleme (ikinci ek toplama, aşağıda):* eşik hem tüm testte hem
-   zor koşularda (`-al` test koşuları, `hard_macro_type_f1`) sağlanmalı;
-   hiçbiri sağlamazsa iki değerin küçüğü en yüksek olan seçilir.
+   zor koşularda (`-al` test koşuları, `hard_macro_type_f1`) sağlanmalı ve
+   test kümesinde hiç yanlış engelleme olmamalı; hiçbiri sağlamazsa aşağıdaki
+   sıra uygulanır.
 9. **Paket.** `ml/models/model.joblib`: `{model, feature_columns, threshold,
    name, sklearn_version, git_commit, trained_at, metrics}` (ölçekleyici
    pipeline'ın içinde). Eşikler `ml/models/thresholds.json`. Model dosyaları
@@ -133,3 +134,12 @@ RF/XGB belirgin biçimde daha sağlamdı.
   `hard_macro_type_f1 ≥ 0,75` olan modellerin en hızlısı. Zor koşular run_id'si
   `-al_r` içeren test koşularıdır. Bir değer NaN ise (ör. zor koşu yoksa) yok
   sayılır.
+- Yanlış engelleme şartı (kullanıcı onayladı): 44 koşuyla eğitimde karar ağacı
+  iki F1 eşiğini de geçip seçildi ama 15 meşru kaynağı (çoğu ping) engelledi.
+  Projenin amacı yalnızca saldırgan akışı engellemek olduğu için seçilecek
+  model test kümesinde `false_blocks == 0` sağlamalı. F1'i geçenlerin hepsi
+  yanlış engelliyorsa en az yanlış engelleyen (eşitlikte en hızlı), F1'i geçen
+  yoksa en kötü durumu en iyi olan seçilir ve uyarı basılır.
+- Sonuç (16 test koşusu, 45 saldırı): XGBoost seçildi; macro_type_f1 0,947,
+  zor koşularda 0,953, 45/45 engelleme, en uzun gecikme 8,4 s, yanlış engelleme
+  0, 1000 satır 3,6 ms. Zor koşularda ICMP F1'i 0,17'den 0,91'e çıktı.
