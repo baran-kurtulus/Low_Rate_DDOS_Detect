@@ -43,6 +43,7 @@ python3 experiments/collect.py --pilot       # kısa deneme -> data/raw/pilot/
 python3 experiments/collect.py --resume      # tam toplama; başarılı koşuları atlar
 .venv/bin/python ml/build_features.py data/raw/<run_id> --check   # oynatma = canlı mı
 .venv/bin/python ml/prepare_all.py           # data/processed/dataset.csv.gz + collection_summary.csv
+.venv/bin/python ml/train.py                  # eşikler + 7 model, karşılaştırma, ml/models/model.joblib (Ryu/Mininet kapalıyken; ~5 dk)
 ```
 
 ## Depo yapısı

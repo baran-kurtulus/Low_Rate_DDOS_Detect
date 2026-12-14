@@ -91,7 +91,7 @@ def _search_sample(train_df, rows, seed):
     rare = (train_df["label"] == 1) & ~train_df["attack_type"].isin(list(preprocess.DENSE_TYPES))
     rest = train_df[~rare]
     frac = max(0.0, min(1.0, (rows - rare.sum()) / float(len(rest))))
-    sampled = rest.groupby("run_id").sample(frac=frac, random_state=seed)
+    sampled = rest.groupby("run_id", observed=True).sample(frac=frac, random_state=seed)
     return pd.concat([train_df[rare], sampled]).sort_index()
 
 

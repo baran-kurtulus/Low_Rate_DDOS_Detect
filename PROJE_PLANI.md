@@ -246,6 +246,8 @@ Ayrıntılı kurulum: [docs/ortam_kurulumu.md](docs/ortam_kurulumu.md).
 
 **Çıktı:** `ml/train.py`, `ml/models/model.pkl`, karşılaştırma tablosu, confusion matrix ve ROC grafikleri.
 
+**Uygulama notu (H6–H7):** Tasarım `docs/superpowers/specs/2026-12-14-h6-h7-model-egitimi-design.md`, plan `docs/superpowers/plans/2026-12-14-h6-h7-model-egitimi.md`. Ön işleme `ml/preprocess.py` (label=−1 ve attack_side_effect satırları atılır; train'de table_flood/syn_pulse koşu başına %20'ye indirilir; her saldırı türü eşit toplam ağırlık alır), dedektörler ve kaynak bazlı onay penceresi `controller/detectors.py` (eşikler meşru train satırlarının p99,9'u), değerlendirme `ml/evaluate.py` (satır, saldırı türü ve bölüm düzeyi), eğitim `ml/train.py`, EDA `ml/notebooks/01_eda.ipynb` (`make_eda.py` üretir). Seçim ölçütü tür bazlı F1 ortalaması (`macro_type_f1`) ≥ %75 olan en hızlı model. Sonuçlar `experiments/results/ml/`. InSDN deneyi henüz yapılmadı.
+
 ### Adım 8 — Kontrolcü entegrasyonu ve otomatik engelleme (8. hafta)
 
 1. `sdn_ips_controller.py`: `base_switch`, `stats_collector` ve `detectors`'ı birleştiren tek bir Ryu uygulaması yazın. Dedektör komut satırından seçilsin (`ml`, `threshold_volume`, `threshold_flow`, `none`). Model başlangıçta bir kez yüklensin.

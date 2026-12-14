@@ -42,7 +42,7 @@ def row_metrics(y, pred, score=None):
 
 def per_type_f1(df, pred):
     label = df["label"].to_numpy()
-    atype = df["attack_type"].to_numpy()
+    atype = df["attack_type"].astype(str).to_numpy()
     pred = np.asarray(pred)
     out = {}
     for t in ATTACK_TYPES:
@@ -66,7 +66,8 @@ def _first_block(ts, keys, window_s, min_detections):
 
 def episode_eval(df, pred, episodes_by_run, attacker_ips, margin=LABEL_MARGIN_S,
                  whitelist=(), window_s=WINDOW_S, min_detections=MIN_DETECTIONS):
-    pos = df.loc[np.asarray(pred) == 1, ["run_id", "ts", "ipv4_src", "ip_proto"]]
+    pos = df.loc[np.asarray(pred) == 1, ["run_id", "ts", "ipv4_src", "ip_proto"]].astype(
+        {"run_id": str, "ipv4_src": str})
     pos = pos.sort_values(["run_id", "ts"], kind="mergesort")
     ep_rows, fb_rows = [], []
     skip = set(attacker_ips) | set(whitelist)
