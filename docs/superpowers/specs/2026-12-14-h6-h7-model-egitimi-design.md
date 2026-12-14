@@ -70,7 +70,9 @@ kontrolcü entegrasyonu (H8), canlı deneyler (H9).
    satırlık tahmini en hızlı olan. Hiçbiri sağlamazsa en yüksek
    `macro_type_f1` seçilir ve bu durum raporlanır. Gerekçe: ikili F1'i
    table_flood domine eder; tür bazlı ortalama düşük oranlı türleri de
-   zorlar.
+   zorlar. *Güncelleme (ikinci ek toplama, aşağıda):* eşik hem tüm testte hem
+   zor koşularda (`-al` test koşuları, `hard_macro_type_f1`) sağlanmalı;
+   hiçbiri sağlamazsa iki değerin küçüğü en yüksek olan seçilir.
 9. **Paket.** `ml/models/model.joblib`: `{model, feature_columns, threshold,
    name, sklearn_version, git_commit, trained_at, metrics}` (ölçekleyici
    pipeline'ın içinde). Eşikler `ml/models/thresholds.json`. Model dosyaları
@@ -116,3 +118,18 @@ yakalayamaz, çünkü izler testte de vardır.
   seed_base'i değişmez.
 - Değerlendirme: önce mevcut model yeni test koşularında ölçülür (izlere
   bağımlılık), sonra tüm veriyle yeniden eğitilir.
+
+## İkinci ek toplama ve seçim kuralı (2026-12-14, kullanıcı onayladı)
+
+40 koşuyla yeniden eğitimde `-al` test koşularında düşük oranlı ICMP satır F1'i
+en fazla 0,18 kaldı (en uzun gecikme 116 s); eğitimde bu koşul için tek ICMP
+koşusu vardı. Karar ağacı tüm testte 0,864 ile seçildi, ama zor koşularda
+RF/XGB belirgin biçimde daha sağlamdı.
+
+- 4 eğitim koşusu daha (`AL_EXTRA_TRAIN`): yavaş UDP ve düşük oranlı ICMP için
+  `v1-al` ikinci tekrar ve `v2-al`. Test kümesi değişmez (16 koşu); toplam 44.
+  Önceki 40 koşunun seed_base'i değişmez.
+- Seçim (karar 8 güncellemesi): `macro_type_f1 ≥ 0,75` ve
+  `hard_macro_type_f1 ≥ 0,75` olan modellerin en hızlısı. Zor koşular run_id'si
+  `-al_r` içeren test koşularıdır. Bir değer NaN ise (ör. zor koşu yoksa) yok
+  sayılır.

@@ -40,11 +40,23 @@ class CollectPlanTest(unittest.TestCase):
         self.assertEqual(al, sorted(
             [(k, "v1-al", "train") for k in cp.VARIANTS]
             + [(k, "test-al", "test") for k in cp.VARIANTS]
-            + [("legit_only", "v1-al", "test")]))
+            + [("legit_only", "v1-al", "test")]
+            + [("slow-udp", "v1-al", "train"), ("slow-udp", "v2-al", "train"),
+               ("low-icmp", "v1-al", "train"), ("low-icmp", "v2-al", "train")]))
         old = {(r.kind, r.variant, r.repeat): r.seed_base for r in runs
                if not r.variant.endswith("-al")}
         self.assertEqual(old[("syn-pulse", "v1", 1)], 1000)
         self.assertEqual(old[("mixed", "v1", 2)], 1300)
+        seeds = {(r.kind, r.variant, r.repeat): r.seed_base for r in runs}
+        self.assertEqual(seeds[("legit_only", "v1-al", 1)], 1390)
+        self.assertEqual(sorted(seeds[k] for k in cp.AL_EXTRA_TRAIN),
+                         [1400, 1410, 1420, 1430])
+
+    def test_v2_al_variant_uses_v2_params(self):
+        self.assertIn("v2-al", cp.variants_of("low-icmp"))
+        sc = cp.scenario_dict("low-icmp", "v2-al")
+        self.assertEqual(sc["attacks"][0]["params"], {"interval_us": 200000})
+        self.assertEqual(sc["legit"]["attacker_clients"], ["h6"])
 
     def test_table_flood_uses_h9_and_h7_probe(self):
         sc = cp.scenario_dict("table-flood", "test")
@@ -83,10 +95,10 @@ class CollectPlanTest(unittest.TestCase):
 
     def test_build_runs_counts_and_splits(self):
         runs = cp.build_runs()
-        self.assertEqual(len(runs), 40)
+        self.assertEqual(len(runs), 44)
         self.assertEqual(sum(r.split == "test" for r in runs), 16)
-        self.assertEqual(len({r.seed_base for r in runs}), 40)
-        self.assertEqual(len({(r.kind, r.variant, r.repeat) for r in runs}), 40)
+        self.assertEqual(len({r.seed_base for r in runs}), 44)
+        self.assertEqual(len({(r.kind, r.variant, r.repeat) for r in runs}), 44)
         tests = {(r.kind, r.variant, r.repeat) for r in runs if r.split == "test"}
         self.assertIn(("legit_only", "v1", 3), tests)
         self.assertIn(("mixed", "v1", 2), tests)

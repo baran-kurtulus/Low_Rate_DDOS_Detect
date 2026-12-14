@@ -160,13 +160,13 @@ class CollectTest(unittest.TestCase):
         out = buf.getvalue()
         self.assertNotIn("syn-pulse v1 r1", out)
         self.assertIn("syn-pulse v1 r2", out)
-        self.assertIn("39 koşu", out)
+        self.assertIn("43 koşu", out)
 
     def test_only_filter(self):
         buf = io.StringIO()
         with redirect_stdout(buf):
             collect.main(["--out", self.tmp, "--only", "^low-icmp", "--dry-run"])
-        self.assertIn("8 koşu", buf.getvalue())
+        self.assertIn("10 koşu", buf.getvalue())
 
     def test_pilot_goes_to_own_dir(self):
         r = FakeRunner()

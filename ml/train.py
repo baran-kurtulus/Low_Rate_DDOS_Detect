@@ -44,6 +44,7 @@ import preprocess  # noqa: E402
 import roles  # noqa: E402
 
 SELECT_MIN_F1 = 0.75
+HARD_RUN_MARK = "-al_r"
 DEFAULT_MODELS = "rf,xgb,dt,lr,knn,gnb,linsvc"
 
 
@@ -152,6 +153,9 @@ def evaluate_detector(name, predict_fn, score_fn, test_df, episodes_by_run):
     row.update(evaluate.row_metrics(y, pred, score))
     types = evaluate.per_type_f1(test_df, pred)
     row["macro_type_f1"] = types["macro_type_f1"]
+    hard = hard_mask(test_df)
+    row["hard_macro_type_f1"] = (evaluate.per_type_f1(test_df[hard], np.asarray(pred)[hard])
+                                 ["macro_type_f1"] if hard.any() else float("nan"))
     row["inference_ms"] = evaluate.inference_ms(predict_fn, X)
     eps, fb = evaluate.episode_eval(test_df, pred, episodes_by_run, roles.ATTACKER_IPS,
                                     whitelist=roles.WHITELIST_IPS)
@@ -165,11 +169,26 @@ def evaluate_detector(name, predict_fn, score_fn, test_df, episodes_by_run):
     return row, types, eps, fb, pred, score
 
 
+def hard_mask(df):
+    """Zor test koşuları: saldırganın meşru trafik de ürettiği "-al" koşuları."""
+    return df["run_id"].astype(str).str.contains(HARD_RUN_MARK, regex=False).to_numpy()
+
+
+def _worst_f1(r):
+    """Tüm test ve zor koşulardaki tür F1 ortalamalarının küçüğü; NaN yok sayılır,
+    ikisi de NaN ise -1 (hiç seçilmesin)."""
+    vals = [v for v in (r.get("macro_type_f1"), r.get("hard_macro_type_f1"))
+            if v is not None and not np.isnan(v)]
+    return min(vals) if vals else -1.0
+
+
 def select_model(results):
-    ok = [r for r in results if r["macro_type_f1"] >= SELECT_MIN_F1]
+    """Tüm testte ve zor koşularda macro_type_f1 >= SELECT_MIN_F1 olanların en
+    hızlısı; hiçbiri sağlamazsa en kötü durumu en iyi olan."""
+    ok = [r for r in results if _worst_f1(r) >= SELECT_MIN_F1]
     if ok:
         return min(ok, key=lambda r: r["inference_ms"])["name"]
-    return max(results, key=lambda r: r["macro_type_f1"])["name"]
+    return max(results, key=_worst_f1)["name"]
 
 
 def _episodes(raw_root, run_ids):
@@ -246,11 +265,12 @@ def main(argv=None):
         path = os.path.join(args.out, "candidates", "%s.joblib" % name)
         joblib.dump(det.bundle, path)
         r["model_kb"] = os.path.getsize(path) / 1024.0
-        print("  F1 %.3f, macro_type_f1 %.3f, 1000 satır %.2f ms"
-              % (r["f1"], r["macro_type_f1"], r["inference_ms"]))
+        print("  F1 %.3f, macro_type_f1 %.3f (zor koşular %.3f), 1000 satır %.2f ms"
+              % (r["f1"], r["macro_type_f1"], r["hard_macro_type_f1"], r["inference_ms"]))
         rows.append(r), types.append(t), eps_all.append(e), fb_all.append(f)
         preds[name], scores[name] = pred, score
         ml_results.append({"name": name, "macro_type_f1": r["macro_type_f1"],
+                           "hard_macro_type_f1": r["hard_macro_type_f1"],
                            "inference_ms": r["inference_ms"]})
 
     selected = select_model(ml_results) if ml_results else None
@@ -270,8 +290,9 @@ def main(argv=None):
                         os.path.join(args.out, "model.joblib"))
         _plots(args.results, y_test, preds, scores, selected)
         best = [r for r in ml_results if r["name"] == selected][0]
-        note = "" if best["macro_type_f1"] >= SELECT_MIN_F1 else \
-            " (UYARI: hiçbir model macro_type_f1 >= %.2f sağlamadı)" % SELECT_MIN_F1
+        note = "" if _worst_f1(best) >= SELECT_MIN_F1 else \
+            " (UYARI: hiçbir model tüm testte ve zor koşularda macro_type_f1 >= %.2f" \
+            " sağlamadı)" % SELECT_MIN_F1
         print("seçilen model: %s%s" % (selected, note))
     print(comp.to_string(index=False))
     return 0
