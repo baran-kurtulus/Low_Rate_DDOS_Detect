@@ -79,5 +79,19 @@ class LabelTest(unittest.TestCase):
         self.assertEqual(out.loc[0, "label"], -1)
 
 
+    def test_attacker_legit_traffic_to_other_host_is_zero(self):
+        # Saldırgan hostun sunucuya (h2) meşru trafiği, saldırı penceresinde ve
+        # aynı protokolde olsa bile meşrudur; pencere dışında da -1 değil 0.
+        H2 = "10.0.0.2"
+        out = self.run_label([(101.0, H6, H2, 6), (50.0, H6, H2, 1)],
+                             [ep("syn_pulse", H6, 100, 110)])
+        self.assertEqual(list(out["label"]), [0, 0])
+
+    def test_side_effect_only_victim_replies(self):
+        out = self.run_label([(101.0, "10.0.0.2", H6, 6), (101.0, VIC, H6, 6)],
+                             [ep("syn_pulse", H6, 100, 110)])
+        self.assertEqual(list(out["attack_side_effect"]), [0, 1])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -80,7 +80,7 @@ def prepare(raw_root, out_dir):
             continue
         log_path = os.path.join(run_dir, "attack_log.csv")
         episodes = attack_log.read_episodes(log_path) if os.path.exists(log_path) else []
-        df = label.label_frame(df, episodes, roles.ATTACKER_IPS)
+        df = label.label_frame(df, episodes, roles.ATTACKER_IPS, (roles.VICTIM_IP,))
         df["split"], df["kind"], df["variant"] = run["split"], run["kind"], run["variant"]
         info.update(n_attack=int((df["label"] == 1).sum()),
                     n_legit=int((df["label"] == 0).sum()),

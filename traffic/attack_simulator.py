@@ -43,6 +43,9 @@ DEFAULT_UDP_PORT = 53
 # kaynak portu artırır: her paket yeni bir 5'li akış ve PacketIn olur, kontrol
 # kanalı sınırı (karar 15) trafiği kenarda düşürür. Sabit port = tek akış.
 UDP_ATTACK_SPORT = 40000
+# ICMP veri boyutu: Linux ping'iyle aynı (56 bayt veri -> 98 baytlık çerçeve).
+# hping3 varsayılanı 0'dır (42 bayt); model saldırıyı paket boyutundan ezberler.
+ICMP_PING_DATA = 56
 
 _stop = {"flag": False}
 
@@ -187,11 +190,11 @@ def attack_slow_udp(target, attacker_ip, log, dport, interval_us, duration):
                 "sport": UDP_ATTACK_SPORT}, duration, log)
 
 
-def attack_low_icmp(target, attacker_ip, log, interval_us, duration):
-    """Düşük hızlı ICMP echo."""
-    _run_hping(["--icmp", "-i", "u%d" % interval_us],
+def attack_low_icmp(target, attacker_ip, log, interval_us, duration, data=ICMP_PING_DATA):
+    """Düşük hızlı ICMP echo; paket boyutu meşru ping'le aynı (data bayt veri)."""
+    _run_hping(["--icmp", "-i", "u%d" % interval_us, "-d", str(data)],
                target, attacker_ip, attack_log.LOW_ICMP,
-               {"interval_us": interval_us}, duration, log)
+               {"interval_us": interval_us, "data": data}, duration, log)
 
 
 def attack_volumetric_udp(target, attacker_ip, log, dport, duration):
@@ -234,6 +237,7 @@ def main(argv=None):
 
     p = sub.add_parser("low-icmp")
     p.add_argument("--interval-us", type=int, default=100000)
+    p.add_argument("--data", type=int, default=ICMP_PING_DATA, help="ICMP veri baytı")
 
     p = sub.add_parser("volumetric-udp")
     p.add_argument("--dport", type=int, default=DEFAULT_UDP_PORT)
@@ -254,7 +258,7 @@ def main(argv=None):
                             args.interval_us, args.duration)
         elif args.attack == "low-icmp":
             attack_low_icmp(args.target, attacker_ip, log, args.interval_us,
-                            args.duration)
+                            args.duration, args.data)
         elif args.attack == "volumetric-udp":
             attack_volumetric_udp(args.target, attacker_ip, log, args.dport,
                                   args.duration)

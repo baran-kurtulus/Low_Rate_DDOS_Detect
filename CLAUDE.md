@@ -38,11 +38,12 @@ sudo mn --topo tree,depth=2,fanout=3 --controller=remote,ip=127.0.0.1,port=6653 
 sudo ovs-ofctl -O OpenFlow13 dump-flows s1   # anahtarlayıcı kurallarını görme
 source .venv/bin/activate && ryu-manager controller/sdn_ips_controller.py
 # H5 veri toplama (sistem Python'u, root'suz; sudo'yu kendisi mutlak yollarla çağırır)
-python3 experiments/collect.py --dry-run     # plan ve tahmini süre (31 koşu, ~6,5 saat)
+python3 experiments/collect.py --dry-run     # plan ve tahmini süre (44 koşu: 31 + 13 "-al" ek koşu, ~9,3 saat)
 python3 experiments/collect.py --pilot       # kısa deneme -> data/raw/pilot/
 python3 experiments/collect.py --resume      # tam toplama; başarılı koşuları atlar
 .venv/bin/python ml/build_features.py data/raw/<run_id> --check   # oynatma = canlı mı
 .venv/bin/python ml/prepare_all.py           # data/processed/dataset.csv.gz + collection_summary.csv
+.venv/bin/python ml/train.py                  # eşikler + 7 model, karşılaştırma, ml/models/model.joblib (Ryu/Mininet kapalıyken; ~5 dk)
 ```
 
 ## Depo yapısı

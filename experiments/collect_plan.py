@@ -1,4 +1,5 @@
-"""H5 veri toplama koşu planı: varyantlar, senaryo sözlükleri ve 31 koşuluk liste.
+"""H5 veri toplama koşu planı: varyantlar, senaryo sözlükleri ve 44 koşuluk liste
+(31 ana + 13 "-al" ek koşu).
 
 Saf Python (Mininet/Ryu import etmez); sistem Python'unda collect.py kullanır.
 Spec: docs/superpowers/specs/2026-12-13-h5-veri-toplama-design.md, Bölüm 6.
@@ -61,10 +62,23 @@ KINDS = tuple(VARIANTS) + ("volumetric-udp", "mixed", "legit_only")
 
 RunSpec = namedtuple("RunSpec", "kind variant repeat split seed_base")
 
+# Ek toplama (H6-H7 spec, "Ek toplama"): "-al" sonekli varyantlarda saldırgan
+# hostlar saldırının yanında sunucuya (h2) meşru trafik de üretir. Böylece
+# "az akışı olan kaynak saldırgandır" emülasyon izi kırılır.
+AL_SUFFIX = "-al"
+AL_TARGETS = ["h2"]
+# İkinci ek toplama: modelin en zayıf olduğu yavaş UDP ve düşük oranlı ICMP için
+# 2'şer "-al" eğitim koşusu daha (v1-al ikinci tekrar + v2-al).
+AL_EXTRA_TRAIN = (("slow-udp", "v1" + AL_SUFFIX, 2), ("slow-udp", "v2" + AL_SUFFIX, 1),
+                  ("low-icmp", "v1" + AL_SUFFIX, 2), ("low-icmp", "v2" + AL_SUFFIX, 1))
+
 
 def variants_of(kind):
     if kind in VARIANTS:
-        return ("v1", "v2", "test")
+        return ("v1", "v2", "test", "v1" + AL_SUFFIX, "v2" + AL_SUFFIX,
+                "test" + AL_SUFFIX)
+    if kind == "legit_only":
+        return ("v1", "v1" + AL_SUFFIX)
     return ("v1",)
 
 
@@ -74,6 +88,15 @@ def _attack(atype, host, start, duration, params):
 
 
 def scenario_dict(kind, variant):
+    if variant.endswith(AL_SUFFIX):
+        sc = scenario_dict(kind, variant[:-len(AL_SUFFIX)])
+        sc["name"] = "%s_%s" % (kind, variant)
+        sc["description"] += " + saldırgan hostlarda meşru trafik"
+        hosts = sorted({a["host"] for a in sc["attacks"]}) or sorted(
+            {h for h, _ in ATTACK_HOST.values()})
+        sc["legit"]["attacker_clients"] = hosts
+        sc["legit"]["attacker_targets"] = list(AL_TARGETS)
+        return sc
     sc = {"name": "%s_%s" % (kind, variant),
           "description": "H5 toplama: %s, varyant %s" % (kind, variant),
           "duration": RUN_DURATION, "flow_limit": 1000,
@@ -114,6 +137,13 @@ def build_runs(shuffle_seed=0):
     for kind in ("volumetric-udp", "mixed"):
         for repeat in (1, 2):
             ordered.append((kind, "v1", repeat, "test" if repeat == 2 else "train"))
+    # Ek toplama koşuları sona eklenir: ilk 31 koşunun seed_base'i değişmez.
+    for kind in VARIANTS:
+        ordered.append((kind, "v1" + AL_SUFFIX, 1, "train"))
+        ordered.append((kind, "test" + AL_SUFFIX, 1, "test"))
+    ordered.append(("legit_only", "v1" + AL_SUFFIX, 1, "test"))
+    for kind, variant, repeat in AL_EXTRA_TRAIN:
+        ordered.append((kind, variant, repeat, "train"))
     runs = [RunSpec(k, v, r, s, 1000 + 10 * i)
             for i, (k, v, r, s) in enumerate(ordered)]
     random.Random(shuffle_seed).shuffle(runs)

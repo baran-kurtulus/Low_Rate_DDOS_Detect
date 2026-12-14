@@ -89,6 +89,14 @@ def run(sc, net, repo_dir, attack_log_path, results_dir, duration_override=None,
                                       seed=seed_base + i + 1)
         procs.append(("client:%s" % h, hosts[h].popen(cmd)))
     _log("meşru istemciler başladı: %s" % ",".join(legit["clients"]))
+    for j, h in enumerate(legit.get("attacker_clients", [])):
+        # Tohumlar meşru istemcilerden sonra gelir (seed_base aralığı 10).
+        cmd = scenario_mod.client_cmd(repo_dir, legit["attacker_targets"], duration,
+                                      seed=seed_base + len(legit["clients"]) + j + 1)
+        procs.append(("client:%s" % h, hosts[h].popen(cmd)))
+    if legit.get("attacker_clients"):
+        _log("saldırgan hostlarda meşru trafik: %s -> %s"
+             % (",".join(legit["attacker_clients"]), ",".join(legit["attacker_targets"])))
 
     # 4. Saldırıları start anına göre sırala ve zamanında başlat.
     t0 = time.time()
