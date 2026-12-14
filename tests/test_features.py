@@ -99,6 +99,23 @@ class FeatureExtractorTest(unittest.TestCase):
                                sw())
         self.assertAlmostEqual(rows[0]["src_new_flow_rate"], 1.0)  # (2 + 1) / 3
 
+    def test_delete_reason_removed_is_ignored_when_enabled(self):
+        # IPS koşusu: kontrolcünün kendi silmesi (OFPRR_DELETE=2) satır üretmez,
+        # yeni akış hızına girmez
+        fx = FeatureExtractor(1000, 3.0, run_id="t", ignore_deleted=True)
+        fx.on_location(0.0, ATK, 3, 3)
+        fx.on_poll(3.0, 3, [flow(sp=1, dur=2.0)], sw())
+        self.assertIsNone(fx.on_flow_removed(4.0, 3, flow(sp=9, dur=0.5, pkts=1,
+                                                          byts=60), reason=2))
+        self.assertIsNone(fx.on_flow_removed(4.1, 3, flow(sp=1, dur=3.0), reason=2))
+        rows = fx.on_poll(6.0, 3, [flow(sp=2, dur=1.0), flow(sp=3, dur=1.0)], sw())
+        self.assertAlmostEqual(rows[0]["src_new_flow_rate"], 2 / 3.0)
+
+    def test_delete_reason_kept_by_default(self):
+        # toplama koşuları (eğitim verisi) değişmez
+        self.fx.on_poll(3.0, 3, [flow(sp=1, dur=2.0)], sw())
+        self.assertIsNotNone(self.fx.on_flow_removed(4.0, 3, flow(sp=1, dur=3.0), reason=2))
+
     def test_first_poll_new_flow_rate_uses_poll_period(self):
         rows = self.fx.on_poll(3.0, 3, [flow(sp=1), flow(sp=2), flow(sp=3)], sw())
         self.assertAlmostEqual(rows[0]["src_new_flow_rate"], 1.0)

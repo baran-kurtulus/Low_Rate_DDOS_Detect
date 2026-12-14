@@ -35,6 +35,8 @@ def drive(core):
     live.append(r)
     r = core.flow_removed(5.0, 3, flow(sp=1, dur=4.0, pkts=30, byts=1800), 0)
     live.append(r)
+    # IPS silmesi (OFPRR_DELETE): ham kayda girer, öznitelik üretmez
+    live.append(core.flow_removed(5.5, 3, flow(sp=8, dp=23, dur=0.2, pkts=1, byts=60), 2))
     live += core.poll_complete(6.0003, 3, 2, [table_miss(6.0, 330),
                                               flow(src=LEG, sp=5, dp=80, dur=1.0, pkts=3),
                                               flow(sp=2, dp=81, dur=1.5, pkts=1),
@@ -66,6 +68,22 @@ class ReplayTest(unittest.TestCase):
         self.assertGreater(len(live), 5)
         self.assertEqual(bf.compare(read_live(self.tmp), replayed), [])
         self.assertEqual(bf.compare(live, replayed), [])
+
+    def test_replay_equals_live_on_ips_run(self):
+        # IPS koşusu: kontrolcü ips_config.json yazar, silme nedenli FlowRemoved
+        # öznitelik üretmez; oynatma bu dosyadan aynı kuralı uygular
+        live = drive(CollectorCore(self.tmp, "r1", 1000, 3.0, ignore_deleted=True))
+        with open(os.path.join(self.tmp, bf.IPS_CONFIG), "w") as fh:
+            fh.write('{"detector": "ml", "ignore_deleted": true}')
+        replayed = bf.replay(self.tmp, "r1", 1000)
+        self.assertEqual(len(replayed), len(live))
+        self.assertEqual(bf.compare(read_live(self.tmp), replayed), [])
+
+    def test_ips_run_drops_delete_rows(self):
+        plain = drive(CollectorCore(self.tmp, "r1", 1000, 3.0))
+        other = os.path.join(self.root, "r2")
+        ips = drive(CollectorCore(other, "r2", 1000, 3.0, ignore_deleted=True))
+        self.assertEqual(len(plain), len(ips) + 1)
 
     def test_replay_returns_extractor_on_request(self):
         drive(CollectorCore(self.tmp, "r1", 1000, 3.0))

@@ -49,6 +49,7 @@ class FakeRunner(object):
 
     def __init__(self, scenario_rc=0, scenario_timeout=False, write_raw=True):
         self.log = []
+        self.envs = []
         self.scenario_rc = scenario_rc
         self.scenario_timeout = scenario_timeout
         self.write_raw = write_raw
@@ -59,6 +60,7 @@ class FakeRunner(object):
 
     def Popen(self, cmd, **kw):
         self.log.append(("popen", cmd))
+        self.envs.append(kw.get("env"))
         if "run_scenario.py" in " ".join(cmd):
             out_dir = os.path.dirname(cmd[cmd.index("--attack-log") + 1])
 
@@ -167,6 +169,35 @@ class CollectTest(unittest.TestCase):
         with redirect_stdout(buf):
             collect.main(["--out", self.tmp, "--only", "^low-icmp", "--dry-run"])
         self.assertIn("10 koşu", buf.getvalue())
+
+    def test_detector_uses_ips_app_and_env(self):
+        r = FakeRunner()
+        self.run_one(r, detector="ml")
+        ryu_cmd = [e[1] for e in r.log if e[0] == "popen"][0]
+        self.assertTrue(ryu_cmd[-1].endswith("sdn_ips_controller.py"))
+        self.assertEqual(r.envs[0]["LOWRATE_DETECTOR"], "ml")
+
+    def test_no_detector_uses_collector(self):
+        r = FakeRunner()
+        self.run_one(r)
+        ryu_cmd = [e[1] for e in r.log if e[0] == "popen"][0]
+        self.assertTrue(ryu_cmd[-1].endswith("stats_collector.py"))
+        self.assertNotIn("LOWRATE_DETECTOR", r.envs[0])
+
+    def test_pilot_with_only_filters_plan(self):
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            collect.main(["--out", self.tmp, "--pilot", "--only", "^slow-udp test-al",
+                          "--detector", "ml", "--dry-run"])
+        out = buf.getvalue()
+        self.assertIn("slow-udp test-al r1", out)
+        self.assertIn("1 koşu", out)
+
+    def test_run_plan_passes_detector(self):
+        r = FakeRunner()
+        collect.run_plan([SPEC], self.tmp, runner=r, sleep=lambda s: None, pilot=True,
+                         detector="threshold_flow")
+        self.assertEqual(r.envs[0]["LOWRATE_DETECTOR"], "threshold_flow")
 
     def test_pilot_goes_to_own_dir(self):
         r = FakeRunner()

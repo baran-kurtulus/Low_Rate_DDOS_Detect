@@ -53,13 +53,18 @@ def flow_record(match_get, stat):
 
 
 class StatsCollector(BaseSwitch):
+    # IPS kontrolcüsü True yapar: kendi silmelerinin FlowRemoved'ları öznitelik
+    # üretmez (features.FeatureExtractor.ignore_deleted).
+    IGNORE_DELETED = False
+
     def __init__(self, *args, **kwargs):
         super(StatsCollector, self).__init__(*args, **kwargs)
         run_id = os.environ.get("LOWRATE_RUN_ID", "manual")
         out_dir = os.environ.get("LOWRATE_OUT_DIR",
                                  os.path.join(REPO_DIR, "data", "raw", run_id))
         flow_limit = int(os.environ.get("LOWRATE_FLOW_LIMIT", "1000"))
-        self.core = CollectorCore(out_dir, run_id, flow_limit, POLL_PERIOD)
+        self.core = CollectorCore(out_dir, run_id, flow_limit, POLL_PERIOD,
+                                  ignore_deleted=self.IGNORE_DELETED)
         self.proc = psutil.Process()
         self.proc.cpu_percent(None)
         self.poll_id = 0
@@ -129,11 +134,12 @@ class StatsCollector(BaseSwitch):
                       "reply_latency_ms": round((now - sent) * 1000.0, 3)}
             self._sync_locations(now)
             poll_id = self._cycle["poll_id"] if self._cycle else 0
-            self.core.poll_complete(now, dp.id, poll_id, flows, switch)
+            rows = self.core.poll_complete(now, dp.id, poll_id, flows, switch)
             if self._cycle is not None:
                 self._cycle["pending"].discard(dp.id)
                 self._cycle["last"] = time.time()
                 self._cycle["n_flows"] += len(flows)
+            self._on_poll_rows(dp.id, flows, rows)
         except Exception:
             self.logger.exception("FlowStatsReply işlenemedi")
 
@@ -143,10 +149,24 @@ class StatsCollector(BaseSwitch):
             msg = ev.msg
             now = time.time()
             self._sync_locations(now)
-            self.core.flow_removed(now, msg.datapath.id,
-                                   flow_record(msg.match.get, msg), msg.reason)
+            flow = flow_record(msg.match.get, msg)
+            self._on_flow_removed_raw(msg.datapath.id, flow, msg)
+            row = self.core.flow_removed(now, msg.datapath.id, flow, msg.reason)
+            if row is not None:
+                self._on_removed_row(row, flow, msg.reason)
         except Exception:
             self.logger.exception("FlowRemoved işlenemedi")
+
+    # ----------------------------------------------------------------- kancalar
+    # sdn_ips_controller geçersiz kılar; toplayıcıda boştur.
+    def _on_poll_rows(self, dpid, flows, rows):
+        """Sorgu yanıtı: ham akış kayıtları (DROP dahil) ve canlı öznitelik satırları."""
+
+    def _on_removed_row(self, row, flow, reason):
+        """FlowRemoved'dan üretilen öznitelik satırı (yalnız normal IP kuralları)."""
+
+    def _on_flow_removed_raw(self, dpid, flow, msg):
+        """Her FlowRemoved (DROP kuralları dahil)."""
 
     @set_ev_cls(ofp_event.EventOFPStateChange, DEAD_DISPATCHER)
     def state_change_handler(self, ev):

@@ -36,7 +36,8 @@ sudo mn -c                                   # temizlik; açık ryu-manager'ı d
 sudo mn --topo tree,depth=2,fanout=3 --controller=remote,ip=127.0.0.1,port=6653 --switch ovsk,protocols=OpenFlow13
                                              # kontrolcüsüz `mn` kullanma: ovs-testcontroller bilerek kurulu değil (6653 ile çakışır)
 sudo ovs-ofctl -O OpenFlow13 dump-flows s1   # anahtarlayıcı kurallarını görme
-source .venv/bin/activate && ryu-manager controller/sdn_ips_controller.py
+source .venv/bin/activate && LOWRATE_DETECTOR=ml ryu-manager controller/sdn_ips_controller.py
+                                             # dedektör: ml | threshold_volume | threshold_flow | none; günlük <out_dir>/mitigation_log.csv
 # H5 veri toplama (sistem Python'u, root'suz; sudo'yu kendisi mutlak yollarla çağırır)
 python3 experiments/collect.py --dry-run     # plan ve tahmini süre (44 koşu: 31 + 13 "-al" ek koşu, ~9,3 saat)
 python3 experiments/collect.py --pilot       # kısa deneme -> data/raw/pilot/
@@ -44,6 +45,9 @@ python3 experiments/collect.py --resume      # tam toplama; başarılı koşular
 .venv/bin/python ml/build_features.py data/raw/<run_id> --check   # oynatma = canlı mı
 .venv/bin/python ml/prepare_all.py           # data/processed/dataset.csv.gz + collection_summary.csv
 .venv/bin/python ml/train.py                  # eşikler + 7 model, karşılaştırma, ml/models/model.joblib (Ryu/Mininet kapalıyken; ~5 dk)
+# H8 canlı engelleme: kısa koşu (260 s) + özet
+python3 experiments/collect.py --pilot --detector ml --only "^slow-udp test-al r1$" --out data/raw/ips_smoke
+.venv/bin/python experiments/mitigation_report.py data/raw/ips_smoke/pilot/pilot_*
 ```
 
 ## Depo yapısı
@@ -79,9 +83,9 @@ docs/        rapor, sunum, diyagramlar
 - Model, ölçekleyici ve öznitelik sırası tek bir `joblib` dosyasında birlikte kaydedilir.
 
 ### Önleme
-- DROP kuralı akış bazlıdır: `OFPMatch(eth_type=0x0800, ipv4_src=..., ip_proto=...)`, boş eylem listesi, `priority=100`, `hard_timeout` ile. Port kapatma yapılmaz.
+- DROP kuralı akış bazlıdır: `OFPMatch(eth_type=0x0800, ipv4_src=..., ipv4_dst=..., ip_proto=...)`, boş eylem listesi, `priority=100`, `hard_timeout` ile. Port kapatma yapılmaz. Hedef IP eşlemede: saldırganın başka hostlara meşru trafiği kesilmez ve DROP sayacını büyütüp engeli gereksiz yere yenilemez (`PROJE_PLANI.md` H8 uygulama notu). Onay penceresi ve engel anahtarı da `(ipv4_src, ipv4_dst, ip_proto)`.
 - Normal kuralların önceliği 1–10 aralığında kalır.
-- Onay kuralı: bir kaynak son 30 s içinde en az 2 tespit alınca engellenir (art arda pencere kuralı darbeli saldırıyı kaçırır). Değerler parametredir.
+- Onay kuralı: bir (kaynak, hedef, protokol) son 30 s içinde en az 2 tespit alınca engellenir (art arda pencere kuralı darbeli saldırıyı kaçırır). Değerler parametredir.
 - Sıralama: önce saldırganın mevcut kuralları `OFPFC_DELETE` ile silinir, sonra DROP kuralı yazılır. Tablo `flow_limit`'e dayanmışsa (tablo şişirme) DROP kuralı aksi hâlde reddedilir. Engellenen kaynak için yeni yönlendirme kuralı yazılmaz.
 - DROP kurallarının (priority 100) `FlowRemoved` olayları öznitelik verisi değildir; telemetriye katılmaz.
 - Kurban sunucu beyaz listededir; aynı kural için tekrar FlowMod gönderilmez.
