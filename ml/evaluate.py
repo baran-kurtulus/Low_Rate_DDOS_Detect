@@ -1,0 +1,107 @@
+"""Dedektör değerlendirmesi: satır düzeyi, saldırı türü düzeyi ve bölüm düzeyi
+(spec: docs/superpowers/specs/2026-12-14-h6-h7-model-egitimi-design.md, karar 7).
+
+Bölüm düzeyi: her saldırı bölümü kendi penceresinde [start, end + margin]
+ayrı bir ConfirmWindow ile değerlendirilir. Anahtar (kaynak IP, protokol),
+çünkü DROP kuralı ipv4_src + ip_proto ile eşleşir. Meşru kaynaklar tüm koşu
+boyunca izlenir; engellenenler yanlış engellemedir.
+"""
+
+import os
+import sys
+import time
+
+REPO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(REPO_DIR, "controller"))
+sys.path.insert(0, os.path.join(REPO_DIR, "ml"))
+
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+from sklearn.metrics import (accuracy_score, f1_score, precision_score,  # noqa: E402
+                             recall_score, roc_auc_score)
+
+from detectors import ConfirmWindow  # noqa: E402
+from label import ATTACK_PROTO, LABEL_MARGIN_S  # noqa: E402
+from preprocess import ATTACK_TYPES  # noqa: E402
+
+WINDOW_S = 30.0
+MIN_DETECTIONS = 2
+
+
+def row_metrics(y, pred, score=None):
+    m = {"f1": f1_score(y, pred, zero_division=0),
+         "precision": precision_score(y, pred, zero_division=0),
+         "recall": recall_score(y, pred, zero_division=0),
+         "accuracy": accuracy_score(y, pred)}
+    if score is None or len(np.unique(y)) < 2:
+        m["roc_auc"] = float("nan")
+    else:
+        m["roc_auc"] = roc_auc_score(y, score)
+    return m
+
+
+def per_type_f1(df, pred):
+    label = df["label"].to_numpy()
+    atype = df["attack_type"].to_numpy()
+    pred = np.asarray(pred)
+    out = {}
+    for t in ATTACK_TYPES:
+        if not ((label == 1) & (atype == t)).any():
+            continue
+        m = (label == 0) | (atype == t)
+        out[t] = f1_score(label[m], pred[m], zero_division=0)
+    out["macro_type_f1"] = float(np.mean(list(out.values()))) if out else float("nan")
+    return out
+
+
+def _first_block(ts, keys, window_s, min_detections):
+    """(ts, anahtar) dizisini sırayla besler; anahtar -> ilk engel ts'si."""
+    cw = ConfirmWindow(window_s, min_detections)
+    blocks = {}
+    for t, k in zip(ts, keys):
+        if cw.observe(k, t):
+            blocks[k] = t
+    return blocks
+
+
+def episode_eval(df, pred, episodes_by_run, attacker_ips, margin=LABEL_MARGIN_S,
+                 whitelist=(), window_s=WINDOW_S, min_detections=MIN_DETECTIONS):
+    pos = df.loc[np.asarray(pred) == 1, ["run_id", "ts", "ipv4_src", "ip_proto"]]
+    pos = pos.sort_values(["run_id", "ts"], kind="mergesort")
+    ep_rows, fb_rows = [], []
+    skip = set(attacker_ips) | set(whitelist)
+    for run_id, eps in episodes_by_run.items():
+        rp = pos[pos["run_id"] == run_id]
+        for e in eps:
+            end = e["end_ts"] if e["end_ts"] is not None else rp["ts"].max()
+            proto = ATTACK_PROTO[e["attack_type"]]
+            sel = rp[(rp["ipv4_src"] == e["attacker_ip"]) & (rp["ip_proto"] == proto)
+                     & (rp["ts"] >= e["start_ts"]) & (rp["ts"] <= end + margin)]
+            blocks = _first_block(sel["ts"].to_numpy(), [0] * len(sel), window_s,
+                                  min_detections)
+            bts = blocks.get(0)
+            ep_rows.append({"run_id": run_id, "attack_type": e["attack_type"],
+                            "attacker_ip": e["attacker_ip"], "start_ts": e["start_ts"],
+                            "end_ts": e["end_ts"], "blocked": bts is not None,
+                            "latency_s": (bts - e["start_ts"]) if bts is not None
+                            else float("nan")})
+        legit = rp[~rp["ipv4_src"].isin(list(skip))]
+        keys = list(zip(legit["ipv4_src"], legit["ip_proto"]))
+        for (src, proto), bts in _first_block(legit["ts"].to_numpy(), keys, window_s,
+                                              min_detections).items():
+            fb_rows.append({"run_id": run_id, "ipv4_src": src, "ip_proto": proto,
+                            "block_ts": bts})
+    eps_df = pd.DataFrame(ep_rows, columns=["run_id", "attack_type", "attacker_ip",
+                                            "start_ts", "end_ts", "blocked", "latency_s"])
+    fb_df = pd.DataFrame(fb_rows, columns=["run_id", "ipv4_src", "ip_proto", "block_ts"])
+    return eps_df, fb_df
+
+
+def inference_ms(predict_fn, X, n=1000, repeats=20):
+    batch = X.iloc[np.resize(np.arange(len(X)), n)]
+    times = []
+    for _ in range(repeats):
+        t0 = time.perf_counter()
+        predict_fn(batch)
+        times.append((time.perf_counter() - t0) * 1000.0)
+    return float(np.median(times))
