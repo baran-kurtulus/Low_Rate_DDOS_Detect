@@ -157,6 +157,7 @@ def evaluate_detector(name, predict_fn, score_fn, test_df, episodes_by_run):
                                     whitelist=roles.WHITELIST_IPS)
     row["episodes_blocked"] = "%d/%d" % (int(eps["blocked"].sum()), len(eps))
     row["latency_median_s"] = float(eps["latency_s"].median()) if len(eps) else float("nan")
+    row["latency_max_s"] = float(eps["latency_s"].max()) if len(eps) else float("nan")
     row["false_blocks"] = len(fb)
     eps.insert(0, "detector", name)
     fb.insert(0, "detector", name)
@@ -257,7 +258,12 @@ def main(argv=None):
     comp["selected"] = comp["detector"] == selected
     comp.to_csv(os.path.join(args.results, "model_comparison.csv"), index=False)
     pd.DataFrame(types).to_csv(os.path.join(args.results, "per_type_f1.csv"), index=False)
-    pd.concat(eps_all).to_csv(os.path.join(args.results, "episodes.csv"), index=False)
+    eps = pd.concat(eps_all)
+    eps.to_csv(os.path.join(args.results, "episodes.csv"), index=False)
+    summary = eps.groupby(["detector", "attack_type"]).agg(
+        attacks=("blocked", "size"), blocked=("blocked", "sum"),
+        latency_median_s=("latency_s", "median"), latency_max_s=("latency_s", "max"))
+    summary.reset_index().to_csv(os.path.join(args.results, "episode_summary.csv"), index=False)
     pd.concat(fb_all).to_csv(os.path.join(args.results, "false_blocks.csv"), index=False)
     if selected:
         shutil.copyfile(os.path.join(args.out, "candidates", "%s.joblib" % selected),

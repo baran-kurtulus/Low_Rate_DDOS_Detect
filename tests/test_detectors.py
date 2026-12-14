@@ -110,6 +110,24 @@ class MLDetectorTest(unittest.TestCase):
         self.assertEqual(list(det.predict(frame(pps=[20]))), [1])
 
 
+@unittest.skipUnless(HAVE_PANDAS, "pandas yok (sistem Python'u)")
+class SingleThreadTest(unittest.TestCase):
+    """Ryu eventlet altında joblib iş parçacığı havuzu kilitlenir: n_jobs=1."""
+
+    def test_loaded_model_forced_single_thread(self):
+        import detectors
+        from sklearn.ensemble import RandomForestClassifier
+        from sklearn.pipeline import Pipeline
+        from sklearn.preprocessing import StandardScaler
+        X = frame(pps=[1, 20, 2, 30])
+        rf = RandomForestClassifier(n_estimators=3, n_jobs=2, random_state=0).fit(X, [0, 1, 0, 1])
+        det = detectors.MLDetector(bundle=detectors.make_bundle(rf, "rf", 0.5))
+        self.assertEqual(det.model.n_jobs, 1)
+        pipe = Pipeline([("scale", StandardScaler()),
+                         ("clf", RandomForestClassifier(n_estimators=3, n_jobs=2))]).fit(X, [0, 1, 0, 1])
+        self.assertEqual(detectors.force_single_thread(pipe).named_steps["clf"].n_jobs, 1)
+
+
 class ConfirmWindowTest(unittest.TestCase):
     def setUp(self):
         import detectors
@@ -126,6 +144,14 @@ class ConfirmWindowTest(unittest.TestCase):
         self.assertFalse(self.cw.observe("a", 0.0))
         self.assertFalse(self.cw.observe("a", 31.0))
         self.assertTrue(self.cw.observe("a", 40.0))
+
+    def test_unblock_allows_reblock(self):
+        self.cw.observe("a", 0.0)
+        self.assertTrue(self.cw.observe("a", 3.0))
+        self.cw.unblock("a")
+        self.assertEqual(self.cw.blocked, set())
+        self.assertFalse(self.cw.observe("a", 70.0))
+        self.assertTrue(self.cw.observe("a", 73.0))
 
     def test_sources_independent(self):
         self.assertFalse(self.cw.observe("a", 0.0))

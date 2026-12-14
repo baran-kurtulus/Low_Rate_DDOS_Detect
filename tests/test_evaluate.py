@@ -86,6 +86,22 @@ class EpisodeEvalTest(unittest.TestCase):
         self.assertEqual(list(eps["blocked"]), [True, True])
         self.assertAlmostEqual(eps.iloc[1]["latency_s"], 9.0)
 
+    def test_merge_overlapping_pulses(self):
+        eps = [ep(0.0, 0.5), ep(5.0, 5.5), ep(10.0, 10.5), ep(100.0, 100.5),
+               ep(6.0, 7.0, atype="slow_udp")]
+        merged = self.ev.merge_episodes(eps, margin=14.0)
+        syn = [e for e in merged if e["attack_type"] == "syn_pulse"]
+        self.assertEqual([(e["start_ts"], e["end_ts"], e["n_parts"]) for e in syn],
+                         [(0.0, 10.5, 3), (100.0, 100.5, 1)])
+        self.assertEqual(len(merged), 3)
+
+    def test_pulses_measured_from_first_start(self):
+        df = rows([("r", 3.0, H6, 6, 1, "syn_pulse"), ("r", 6.0, H6, 6, 1, "syn_pulse")])
+        eps, _ = self.ev.episode_eval(df, np.array([1, 1]),
+                                      {"r": [ep(0.0, 0.5), ep(5.0, 5.5)]}, {H6})
+        self.assertEqual(len(eps), 1)
+        self.assertAlmostEqual(eps.iloc[0]["latency_s"], 6.0)
+
     def test_other_protocol_does_not_count(self):
         df = rows([("r", 5.0, H6, 1, 0, ""), ("r", 8.0, H6, 1, 0, "")])
         eps, _ = self.ev.episode_eval(df, np.array([1, 1]), {"r": [ep(2.0, 20.0)]}, {H6})

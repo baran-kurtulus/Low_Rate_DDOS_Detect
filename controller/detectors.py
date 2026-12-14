@@ -98,6 +98,17 @@ def make_bundle(model, name, threshold, metrics=None):
             "metrics": metrics or {}}
 
 
+def force_single_thread(model):
+    """Modelin (ve pipeline adımlarının) n_jobs'unu 1 yapar. Ryu, eventlet'i
+    thread=True ile yamalar; joblib'in iş parçacığı havuzu bu durumda kilitlenir
+    ve kontrolcü ilk tahminde donar."""
+    if hasattr(model, "get_params"):
+        keys = [k for k in model.get_params(deep=True) if k.split("__")[-1] == "n_jobs"]
+        if keys:
+            model.set_params(**{k: 1 for k in keys})
+    return model
+
+
 class MLDetector(object):
     """Paketi bir kez yükler; skor >= eşik ise saldırı. predict_proba yoksa
     decision_function kullanılır (eşik genelde 0)."""
@@ -109,7 +120,7 @@ class MLDetector(object):
             import joblib
             bundle = joblib.load(bundle_path)
         self.bundle = bundle
-        self.model = bundle["model"]
+        self.model = force_single_thread(bundle["model"])
         self.columns = bundle["feature_columns"]
         self.threshold = bundle["threshold"]
 
@@ -129,6 +140,12 @@ class ConfirmWindow(object):
         self.min_detections = min_detections
         self.blocked = set()
         self._events = defaultdict(deque)
+
+    def unblock(self, src):
+        """DROP kuralı süresi dolunca (hard_timeout) çağrılır; kaynak yeniden
+        tespit edilip engellenebilir."""
+        self.blocked.discard(src)
+        self._events.pop(src, None)
 
     def observe(self, src, ts):
         """Pozitif bir satırı bildirir; kaynak tam bu çağrıda engellenirse True."""

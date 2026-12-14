@@ -64,6 +64,26 @@ def _first_block(ts, keys, window_s, min_detections):
     return blocks
 
 
+def merge_episodes(episodes, margin=LABEL_MARGIN_S):
+    """Aynı saldırganın aynı türdeki, etiket pencereleri örtüşen bölümlerini
+    (ör. SYN darbeleri) tek saldırıya birleştirir; gecikme ilk darbeden ölçülür.
+    Aksi hâlde her darbe önceki darbenin satırlarıyla "engellenir" ve gecikme
+    gerçek dışı küçük çıkar."""
+    merged = []
+    for e in sorted(episodes, key=lambda e: (e["attacker_ip"], e["attack_type"], e["start_ts"])):
+        last = merged[-1] if merged else None
+        if (last is not None and last["attacker_ip"] == e["attacker_ip"]
+                and last["attack_type"] == e["attack_type"]
+                and (last["end_ts"] is None or e["start_ts"] <= last["end_ts"] + margin)):
+            if last["end_ts"] is not None:
+                last["end_ts"] = None if e["end_ts"] is None else max(last["end_ts"], e["end_ts"])
+            last["n_parts"] += 1
+            continue
+        merged.append({"attacker_ip": e["attacker_ip"], "attack_type": e["attack_type"],
+                       "start_ts": e["start_ts"], "end_ts": e["end_ts"], "n_parts": 1})
+    return sorted(merged, key=lambda e: e["start_ts"])
+
+
 def episode_eval(df, pred, episodes_by_run, attacker_ips, margin=LABEL_MARGIN_S,
                  whitelist=(), window_s=WINDOW_S, min_detections=MIN_DETECTIONS):
     pos = df.loc[np.asarray(pred) == 1, ["run_id", "ts", "ipv4_src", "ip_proto"]].astype(
@@ -73,7 +93,7 @@ def episode_eval(df, pred, episodes_by_run, attacker_ips, margin=LABEL_MARGIN_S,
     skip = set(attacker_ips) | set(whitelist)
     for run_id, eps in episodes_by_run.items():
         rp = pos[pos["run_id"] == run_id]
-        for e in eps:
+        for e in merge_episodes(eps, margin):
             end = e["end_ts"] if e["end_ts"] is not None else rp["ts"].max()
             proto = ATTACK_PROTO[e["attack_type"]]
             sel = rp[(rp["ipv4_src"] == e["attacker_ip"]) & (rp["ip_proto"] == proto)
@@ -83,7 +103,8 @@ def episode_eval(df, pred, episodes_by_run, attacker_ips, margin=LABEL_MARGIN_S,
             bts = blocks.get(0)
             ep_rows.append({"run_id": run_id, "attack_type": e["attack_type"],
                             "attacker_ip": e["attacker_ip"], "start_ts": e["start_ts"],
-                            "end_ts": e["end_ts"], "blocked": bts is not None,
+                            "end_ts": e["end_ts"], "n_parts": e["n_parts"],
+                            "blocked": bts is not None,
                             "latency_s": (bts - e["start_ts"]) if bts is not None
                             else float("nan")})
         legit = rp[~rp["ipv4_src"].isin(list(skip))]
@@ -93,7 +114,8 @@ def episode_eval(df, pred, episodes_by_run, attacker_ips, margin=LABEL_MARGIN_S,
             fb_rows.append({"run_id": run_id, "ipv4_src": src, "ip_proto": proto,
                             "block_ts": bts})
     eps_df = pd.DataFrame(ep_rows, columns=["run_id", "attack_type", "attacker_ip",
-                                            "start_ts", "end_ts", "blocked", "latency_s"])
+                                            "start_ts", "end_ts", "n_parts", "blocked",
+                                            "latency_s"])
     fb_df = pd.DataFrame(fb_rows, columns=["run_id", "ipv4_src", "ip_proto", "block_ts"])
     return eps_df, fb_df
 
