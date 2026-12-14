@@ -5,9 +5,10 @@ engellendi mi, gecikme (saldırı başlangıcı -> DROP), yanlış engellemeler.
     .venv/bin/python experiments/mitigation_report.py data/raw/<koşu_dizini> [...]
 
 Tanımlar çevrimdışı değerlendirmeyle (ml/evaluate.py) aynıdır: SYN darbeleri
-merge_episodes ile tek saldırı sayılır; saldırı, saldırganın saldırı
+merge_episodes ile tek saldırı sayılır; saldırı, saldırgandan hedefe saldırı
 protokolündeki ilk `block` olayıyla [start, end + 14 s] içinde engellenmiş
-sayılır. Saldırı başladığında önceki pencereden kalan engel hâlâ açıksa
+sayılır. Hedef sütunu olmayan eski günlüklerde (H8 öncesi duman testleri) olay
+her hedefe sayılır. Saldırı başladığında önceki pencereden kalan engel hâlâ açıksa
 (block/renew sonrası unblock yok) gecikme 0'dır. Kurban/sunucu ve saldırgan
 dışındaki kaynakların `block` olayları yanlış engellemedir.
 """
@@ -38,7 +39,8 @@ def read_events(path):
         for r in csv.DictReader(fh):
             if r["event"] in OPEN_EVENTS + ("unblock",):
                 out.append({"ts": float(r["ts"]), "event": r["event"],
-                            "ipv4_src": r["ipv4_src"], "ip_proto": int(r["ip_proto"])})
+                            "ipv4_src": r["ipv4_src"], "ipv4_dst": r.get("ipv4_dst") or None,
+                            "ip_proto": int(r["ip_proto"])})
     return sorted(out, key=lambda e: e["ts"])
 
 
@@ -57,11 +59,17 @@ def summarize(attack_log_path, mitigation_log_path, attacker_ips, whitelist,
     events = read_events(mitigation_log_path)
     by_key = {}
     for e in events:
-        by_key.setdefault((e["ipv4_src"], e["ip_proto"]), []).append(e)
+        by_key.setdefault((e["ipv4_src"], e["ipv4_dst"], e["ip_proto"]), []).append(e)
+    raw = attack_log.read_episodes(attack_log_path)
+    target = {(e["attacker_ip"], e["attack_type"], e["start_ts"]): e.get("target_ip")
+              for e in raw}
     episodes = []
-    for ep in merge_episodes(attack_log.read_episodes(attack_log_path), margin):
-        key = (ep["attacker_ip"], ATTACK_PROTO[ep["attack_type"]])
-        evs = by_key.get(key, [])
+    for ep in merge_episodes(raw, margin):
+        dst = target.get((ep["attacker_ip"], ep["attack_type"], ep["start_ts"]))
+        proto = ATTACK_PROTO[ep["attack_type"]]
+        evs = (by_key.get((ep["attacker_ip"], dst, proto), [])
+               + by_key.get((ep["attacker_ip"], None, proto), []))
+        evs.sort(key=lambda e: e["ts"])
         end = ep["end_ts"] if ep["end_ts"] is not None else float("inf")
         latency = None
         if _open_at(evs, ep["start_ts"]):
@@ -76,7 +84,8 @@ def summarize(attack_log_path, mitigation_log_path, attacker_ips, whitelist,
                          "n_parts": ep["n_parts"], "blocked": latency is not None,
                          "latency_s": latency})
     skip = set(attacker_ips) | set(whitelist)
-    false_blocks = [{"ts": e["ts"], "ipv4_src": e["ipv4_src"], "ip_proto": e["ip_proto"]}
+    false_blocks = [{"ts": e["ts"], "ipv4_src": e["ipv4_src"], "ipv4_dst": e["ipv4_dst"],
+                     "ip_proto": e["ip_proto"]}
                     for e in events if e["event"] == "block" and e["ipv4_src"] not in skip]
     return episodes, false_blocks
 
@@ -100,8 +109,8 @@ def main(argv=None):
                   % (e["attack_type"], e["attacker_ip"], e["n_parts"], e["blocked"],
                      "-" if e["latency_s"] is None else "%.1f s" % e["latency_s"]))
         for f in fb:
-            print("  YANLIŞ ENGEL: %s proto=%d t=%.3f" % (f["ipv4_src"], f["ip_proto"],
-                                                       f["ts"]))
+            print("  YANLIŞ ENGEL: %s -> %s proto=%d t=%.3f"
+                  % (f["ipv4_src"], f["ipv4_dst"] or "?", f["ip_proto"], f["ts"]))
         n_eps += len(eps)
         n_blocked += sum(e["blocked"] for e in eps)
         lat += [e["latency_s"] for e in eps if e["latency_s"] is not None]

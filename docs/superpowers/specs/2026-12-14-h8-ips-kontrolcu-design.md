@@ -93,9 +93,22 @@ değerlendirmeden farklı öznitelik veya onay mantığı.
   (`block_ts − start`, SYN darbeleri `evaluate.merge_episodes` ile birleşik),
   yanlış engellemeler. Çevrimdışı değerlendirmeyle aynı tanımlar.
 
+### Değişiklik: hedef IP anahtarda (duman testi 2 sonrası)
+
+Yukarıdaki `(ipv4_src, ip_proto)` anahtarı ve eşlemeleri
+`(ipv4_src, ipv4_dst, ip_proto)` ile değiştirildi: `ConfirmWindow` anahtarı,
+`Block(src, dst, proto, ts, score)`, `is_blocked/on_drop_stats/on_drop_removed`
+imzaları, `blocked_sources`, DELETE ve DROP eşlemesi
+`OFPMatch(eth_type=0x0800, ipv4_src, ipv4_dst, ip_proto)`. Günlüğe `ipv4_dst`
+sütunu eklendi. Gerekçe: saldırının yan ürünü olan h6 → h1 ICMP
+port-unreachable tespit edilince kaynak-protokol DROP'u h6'nın h2'ye meşru
+ping'ini de kesiyordu ve meşru trafik DROP sayacını büyüttüğü için sayaç
+yöntemi engeli saldırıdan sonra da yeniliyordu. Ayrıntı: `PROJE_PLANI.md` H8
+uygulama notu.
+
 ### Günlük: `<out_dir>/mitigation_log.csv`
 
-Sütunlar: `ts, event, ipv4_src, ip_proto, dpid, detector, score, detail`.
+Sütunlar: `ts, event, ipv4_src, ipv4_dst, ip_proto, dpid, detector, score, detail`.
 Olaylar: `detect` (pozitif satır; kaynak-protokol başına toplu çağrı başına bir
 satır, en yüksek skor), `block`, `renew`, `unblock`, `table_full`,
 `drop_rejected`. Zaman damgası Unix saniyesi (attack_log ile aynı saat).

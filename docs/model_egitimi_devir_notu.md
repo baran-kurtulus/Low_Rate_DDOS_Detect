@@ -47,7 +47,7 @@ Uyulması gereken kurallar (CLAUDE.md):
 
 ## 3. Son değişiklikler (modeli ilgilendiren kısmı)
 
-- **H8 canlı IPS** (`controller/sdn_ips_controller.py`, `controller/ips_core.py`): model `LOWRATE_DETECTOR=ml` ile kontrolcüde yükleniyor, FlowRemoved satırları 0,5 s'de bir, istatistik satırları her sorguda (3 s) toplu tahmin ediliyor. Kaynak 30 s içinde 2 tespit alınca `(ipv4_src, ip_proto)` bazında engelleniyor.
+- **H8 canlı IPS** (`controller/sdn_ips_controller.py`, `controller/ips_core.py`): model `LOWRATE_DETECTOR=ml` ile kontrolcüde yükleniyor, FlowRemoved satırları 0,5 s'de bir, istatistik satırları her sorguda (3 s) toplu tahmin ediliyor. Kaynak 30 s içinde 2 tespit alınca `(ipv4_src, ipv4_dst, ip_proto)` bazında engelleniyor.
 - **`features.py` → `ignore_deleted`**: IPS'in engelleme sırasında sildiği kuralların FlowRemoved'ı (`OFPRR_DELETE`) artık IPS koşularında öznitelik satırı üretmiyor. Toplama koşularında varsayılan `False`, yani **eğitim verisi değişmedi**; yeniden eğitim gerekmiyor. `ml/build_features.py`, koşu dizininde `ips_config.json` varsa bu davranışı otomatik açıyor.
 
 Mevcut çevrimdışı sonuçlar (`experiments/results/ml/model_comparison.csv`, tek test bölmesi):

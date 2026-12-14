@@ -5,8 +5,11 @@ karar verir ve günlük tutar. Spec:
 docs/superpowers/specs/2026-12-14-h8-ips-kontrolcu-design.md.
 
   - on_rows: canlı öznitelik satırları tek predict çağrısında sınıflandırılır;
-    pozitifler ConfirmWindow'a (anahtar (ipv4_src, ip_proto), satırın ts'i)
-    verilir. Çevrimdışı ml/evaluate.episode_eval ile aynı mantık.
+    pozitifler ConfirmWindow'a (anahtar (ipv4_src, ipv4_dst, ip_proto),
+    satırın ts'i) verilir. Çevrimdışı ml/evaluate.episode_eval ile aynı mantık;
+    tek fark anahtarda hedefin de olması: engel yalnızca saldırgan -> hedef
+    trafiğini keser, saldırganın başka hostlara meşru trafiği sürer ve DROP
+    sayacını büyütüp engeli gereksiz yere yenilemez.
   - DROP yenileme (sayaç yöntemi): DROP kuralının sorgularda görülen sayacı
     izlenir. Kural süresi dolunca son sayaç son görülenden büyükse ya da son
     renew_window_s içinde arttıysa "renew", aksi hâlde "unblock".
@@ -21,10 +24,10 @@ from detectors import ConfirmWindow
 from features import FEATURE_COLUMNS
 
 MITIGATION_LOG = "mitigation_log.csv"
-LOG_FIELDS = ["ts", "event", "ipv4_src", "ip_proto", "dpid", "detector", "score",
-              "detail"]
+LOG_FIELDS = ["ts", "event", "ipv4_src", "ipv4_dst", "ip_proto", "dpid", "detector",
+              "score", "detail"]
 
-Block = namedtuple("Block", "src proto ts score")
+Block = namedtuple("Block", "src dst proto ts score")
 
 
 class IPSCore(object):
@@ -35,13 +38,14 @@ class IPSCore(object):
         self.whitelist = frozenset(whitelist)
         self.renew_window_s = renew_window_s
         self.confirm = ConfirmWindow(window_s, min_detections)
-        self._drops = {}   # (src, proto) -> {"counts": {dpid: sayaç}, "last_grow_ts"}
+        self._drops = {}   # (src, dst, proto) -> {"counts": {dpid: sayaç}, "last_grow_ts"}
         self._log = []
 
     # ------------------------------------------------------------------ günlük
-    def log(self, ts, event, src=None, proto=None, dpid=None, score=None, detail=None):
+    def log(self, ts, event, src=None, dst=None, proto=None, dpid=None, score=None,
+            detail=None):
         self._log.append({"ts": round(ts, 6), "event": event, "ipv4_src": src,
-                          "ip_proto": proto, "dpid": dpid,
+                          "ipv4_dst": dst, "ip_proto": proto, "dpid": dpid,
                           "detector": self.detector_name,
                           "score": None if score is None else round(float(score), 6),
                           "detail": detail})
@@ -68,11 +72,11 @@ class IPSCore(object):
         except Exception as exc:
             self.log(rows[0]["ts"], "error", detail=repr(exc)[:200])
             return []
-        hits = {}   # (src, proto) -> [ts listesi, en yüksek skor, dpid]
+        hits = {}   # (src, dst, proto) -> [ts listesi, en yüksek skor, dpid]
         for i, r in enumerate(rows):
             if not pred[i]:
                 continue
-            key = (r["ipv4_src"], int(r["ip_proto"]))
+            key = (r["ipv4_src"], r["ipv4_dst"], int(r["ip_proto"]))
             if key[0] in self.whitelist:
                 continue
             s = None if scores is None else float(scores[i])
@@ -82,36 +86,36 @@ class IPSCore(object):
                 h[1] = s
         blocks = []
         for key, (ts_list, best, dpid) in hits.items():
-            self.log(max(ts_list), "detect", key[0], key[1], dpid, best)
+            self.log(max(ts_list), "detect", key[0], key[1], key[2], dpid, best)
             for ts in sorted(ts_list):
                 if self.confirm.observe(key, ts):
-                    blocks.append(Block(key[0], key[1], ts, best))
+                    blocks.append(Block(key[0], key[1], key[2], ts, best))
                     break
         return blocks
 
-    def is_blocked(self, src, proto):
-        return (src, proto) in self.confirm.blocked
+    def is_blocked(self, src, dst, proto):
+        return (src, dst, proto) in self.confirm.blocked
 
     # ------------------------------------------------------------- engelleme
     def mark_blocked(self, block, dpid, renew=False, detail=None):
-        key = (block.src, block.proto)
+        key = (block.src, block.dst, block.proto)
         self.confirm.blocked.add(key)
         self._drops[key] = {"counts": {}, "last_grow_ts": block.ts}
-        self.log(block.ts, "renew" if renew else "block", block.src, block.proto,
-                 dpid, block.score, detail)
+        self.log(block.ts, "renew" if renew else "block", block.src, block.dst,
+                 block.proto, dpid, block.score, detail)
 
-    def on_drop_stats(self, ts, src, proto, packet_count, dpid=None):
+    def on_drop_stats(self, ts, src, dst, proto, packet_count, dpid=None):
         """Sayaç anahtarlayıcı başına izlenir (konum bilinmiyorsa DROP birden
         çok anahtarlayıcıdadır; sayaçları birbirinin üzerine yazılmamalı)."""
-        d = self._drops.get((src, proto))
+        d = self._drops.get((src, dst, proto))
         if d is None:
             return
         if packet_count > d["counts"].get(dpid, 0):
             d["last_grow_ts"] = ts
         d["counts"][dpid] = packet_count
 
-    def on_drop_removed(self, ts, src, proto, packet_count, dpid=None):
-        key = (src, proto)
+    def on_drop_removed(self, ts, src, dst, proto, packet_count, dpid=None):
+        key = (src, dst, proto)
         d = self._drops.pop(key, None)
         if d is None:
             return "unknown"
@@ -119,5 +123,5 @@ class IPSCore(object):
                 or ts - d["last_grow_ts"] <= self.renew_window_s):
             return "renew"
         self.confirm.unblock(key)
-        self.log(ts, "unblock", src, proto, detail="drop_count=%d" % packet_count)
+        self.log(ts, "unblock", src, dst, proto, detail="drop_count=%d" % packet_count)
         return "unblock"

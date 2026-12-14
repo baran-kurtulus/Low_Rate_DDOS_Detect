@@ -13,7 +13,7 @@ try:
 except ImportError:
     HAVE_RYU = False
 
-ATT = "10.0.0.6"
+ATT, VICTIM, OTHER = "10.0.0.6", "10.0.0.1", "10.0.0.2"
 
 
 class FakeDP(object):
@@ -39,22 +39,24 @@ def match_dict(m):
 class FlowModTest(unittest.TestCase):
     def test_drop_mod_fields(self):
         from base_switch import drop_mod, PRIORITY_DROP
-        m = drop_mod(FakeDP(3), ATT, 17, 60)
+        m = drop_mod(FakeDP(3), ATT, VICTIM, 17, 60)
         self.assertEqual(PRIORITY_DROP, 100)
         self.assertEqual((m.priority, m.instructions, m.hard_timeout, m.idle_timeout),
                          (100, [], 60, 0))
         self.assertEqual(m.flags, ofp.OFPFF_SEND_FLOW_REM)
         self.assertEqual(m.command, ofp.OFPFC_ADD)
         self.assertEqual(match_dict(m.match),
-                         {"eth_type": 0x0800, "ipv4_src": ATT, "ip_proto": 17})
+                         {"eth_type": 0x0800, "ipv4_src": ATT, "ipv4_dst": VICTIM,
+                          "ip_proto": 17})
 
     def test_delete_source_mod_fields(self):
         from base_switch import delete_source_mod
-        m = delete_source_mod(FakeDP(1), ATT, 6)
+        m = delete_source_mod(FakeDP(1), ATT, VICTIM, 6)
         self.assertEqual((m.command, m.table_id, m.out_port, m.out_group),
                          (ofp.OFPFC_DELETE, ofp.OFPTT_ALL, ofp.OFPP_ANY, ofp.OFPG_ANY))
         self.assertEqual(match_dict(m.match),
-                         {"eth_type": 0x0800, "ipv4_src": ATT, "ip_proto": 6})
+                         {"eth_type": 0x0800, "ipv4_src": ATT, "ipv4_dst": VICTIM,
+                          "ip_proto": 6})
 
 
 
@@ -185,37 +187,38 @@ class ControllerTest(unittest.TestCase):
 
     def test_block_sends_delete_on_all_then_drop_on_edge(self):
         c, m = self.make()
-        c._apply_block(m.Block(ATT, 17, 100.0, 0.9))
+        c._apply_block(m.Block(ATT, VICTIM, 17, 100.0, 0.9))
         self.assertEqual(self.kinds(c.datapaths[1]), ["del"])
         self.assertEqual(self.kinds(c.datapaths[3]), ["del", "drop"])
-        self.assertIn((ATT, 17), c.blocked_sources)
-        self.assertTrue(c.ips.is_blocked(ATT, 17))
+        self.assertIn((ATT, VICTIM, 17), c.blocked_sources)
+        self.assertTrue(c.ips.is_blocked(ATT, VICTIM, 17))
 
     def test_block_unknown_location_drops_everywhere(self):
         c, m = self.make(location={})
-        c._apply_block(m.Block(ATT, 17, 100.0, 0.9))
+        c._apply_block(m.Block(ATT, VICTIM, 17, 100.0, 0.9))
         self.assertEqual(self.kinds(c.datapaths[1]), ["del", "drop"])
         self.assertEqual(self.kinds(c.datapaths[3]), ["del", "drop"])
         self.assertEqual(c.ips._log[-1]["detail"], "location_unknown")
 
     def drop_removed(self, c, ts_count, reason=None, dpid=3):
-        flow = {"priority": 100, "ipv4_src": ATT, "ip_proto": 17, "packet_count": ts_count}
+        flow = {"priority": 100, "ipv4_src": ATT, "ipv4_dst": VICTIM, "ip_proto": 17,
+                "packet_count": ts_count}
         reason = ofp.OFPRR_HARD_TIMEOUT if reason is None else reason
         c._on_flow_removed_raw(dpid, flow, SimpleNamespace(reason=reason))
 
     def test_delete_reason_drop_removed_ignored(self):
         c, m = self.make()
-        c._apply_block(m.Block(ATT, 17, 100.0, 0.9))
-        c.ips.on_drop_stats(100.0, ATT, 17, 2, dpid=3)
+        c._apply_block(m.Block(ATT, VICTIM, 17, 100.0, 0.9))
+        c.ips.on_drop_stats(100.0, ATT, VICTIM, 17, 2, dpid=3)
         self.drop_removed(c, 50, reason=ofp.OFPRR_DELETE)
         self.assertEqual(self.kinds(c.datapaths[3]), ["del", "drop"])
-        self.assertIn((ATT, 17), c.blocked_sources)
-        self.assertIn((ATT, 17), c.ips._drops)
+        self.assertIn((ATT, VICTIM, 17), c.blocked_sources)
+        self.assertIn((ATT, VICTIM, 17), c.ips._drops)
 
     def test_unknown_location_renew_does_not_storm(self):
         c, m = self.make(location={})
-        c._apply_block(m.Block(ATT, 17, 100.0, 0.9))
-        c.ips.on_drop_stats(100.0, ATT, 17, 3, dpid=1)
+        c._apply_block(m.Block(ATT, VICTIM, 17, 100.0, 0.9))
+        c.ips.on_drop_stats(100.0, ATT, VICTIM, 17, 3, dpid=1)
         self.drop_removed(c, 9, dpid=1)                     # süre doldu, sayaç arttı -> yenile
         self.drop_removed(c, 0, reason=ofp.OFPRR_DELETE, dpid=3)  # yenilemenin sildiği kural
         self.assertEqual(self.kinds(c.datapaths[1]), ["del", "drop", "del", "drop"])
@@ -224,33 +227,39 @@ class ControllerTest(unittest.TestCase):
     def test_drop_xids_pruned_on_renew(self):
         c, m = self.make()
         for i in range(5):
-            c._apply_block(m.Block(ATT, 17, 100.0 + i, None), renew=i > 0)
+            c._apply_block(m.Block(ATT, VICTIM, 17, 100.0 + i, None), renew=i > 0)
         self.assertEqual(len(c._drop_xids), 1)
 
     def test_drop_removed_renew(self):
         c, m = self.make()
-        c._apply_block(m.Block(ATT, 17, 100.0, 0.9))
-        c.ips.on_drop_stats(100.0, ATT, 17, 2)
+        c._apply_block(m.Block(ATT, VICTIM, 17, 100.0, 0.9))
+        c.ips.on_drop_stats(100.0, ATT, VICTIM, 17, 2)
         self.drop_removed(c, 50)   # son görülenden fazla -> yenile
         self.assertEqual(self.kinds(c.datapaths[3]), ["del", "drop", "del", "drop"])
-        self.assertIn((ATT, 17), c.blocked_sources)
+        self.assertIn((ATT, VICTIM, 17), c.blocked_sources)
         self.assertEqual(c.ips._log[-1]["event"], "renew")
 
     def test_drop_removed_unblock(self):
         c, m = self.make()
-        c._apply_block(m.Block(ATT, 17, 0.0, 0.9))  # eski blok: sayaç hiç artmadı
+        c._apply_block(m.Block(ATT, VICTIM, 17, 0.0, 0.9))  # eski blok: sayaç hiç artmadı
         self.drop_removed(c, 0)
-        self.assertNotIn((ATT, 17), c.blocked_sources)
+        self.assertNotIn((ATT, VICTIM, 17), c.blocked_sources)
         self.assertEqual(self.kinds(c.datapaths[3]), ["del", "drop"])
         self.drop_removed(c, 0)    # ikinci/bilinmeyen FlowRemoved: sessiz
         self.assertEqual(self.kinds(c.datapaths[3]), ["del", "drop"])
 
+    def test_block_does_not_cover_other_destination(self):
+        c, m = self.make()
+        c._apply_block(m.Block(ATT, VICTIM, 17, 100.0, 0.9))
+        self.assertNotIn((ATT, OTHER, 17), c.blocked_sources)
+        self.assertFalse(c.ips.is_blocked(ATT, OTHER, 17))
+
     def test_poll_rows_feed_drop_stats(self):
         c, m = self.make()
-        c._apply_block(m.Block(ATT, 17, 0.0, 0.9))
-        c._on_poll_rows(3, [{"priority": 100, "ipv4_src": ATT, "ip_proto": 17,
-                             "packet_count": 7}], [])
-        self.assertEqual(c.ips._drops[(ATT, 17)]["counts"][3], 7)
+        c._apply_block(m.Block(ATT, VICTIM, 17, 0.0, 0.9))
+        c._on_poll_rows(3, [{"priority": 100, "ipv4_src": ATT, "ipv4_dst": VICTIM,
+                             "ip_proto": 17, "packet_count": 7}], [])
+        self.assertEqual(c.ips._drops[(ATT, VICTIM, 17)]["counts"][3], 7)
 
 
 @unittest.skipUnless(HAVE_RYU, "Ryu yok (sistem Python'u)")

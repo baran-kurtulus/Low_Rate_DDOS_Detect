@@ -15,7 +15,7 @@ Ortam değişkenleri (stats_collector'ınkilere ek olarak):
 Spec: docs/superpowers/specs/2026-12-14-h8-ips-kontrolcu-design.md. Telemetri ve
 öznitelikler stats_collector ile aynıdır; karar mantığı ips_core'dadır. Poll
 satırları geldiği anda, FlowRemoved satırları 0,5 s'lik toplu tahminle
-sınıflandırılır. Engelleme: kaynağın (ipv4_src, ip_proto) kuralları tüm
+sınıflandırılır. Engelleme: (ipv4_src, ipv4_dst, ip_proto) kuralları tüm
 anahtarlayıcılarda silinir, ardından DROP kenar anahtarlayıcıya yazılır.
 Kararlar <out_dir>/mitigation_log.csv'ye yazılır.
 """
@@ -91,7 +91,7 @@ class SDNIPSController(StatsCollector):
                            self.cfg["window_s"], self.cfg["min_detections"],
                            self.cfg["renew_window_s"])
         self._removed_buf = []
-        self._drop_xids = {}     # (dpid, xid) -> (src, proto)
+        self._drop_xids = {}     # (dpid, xid) -> (src, dst, proto)
         name = getattr(self.detector, "bundle", {}).get("name", "") if self.detector else ""
         self.logger.info("sdn_ips_controller: dedektör=%s %s yapılandırma=%s",
                          self.cfg["detector"], name, self.cfg)
@@ -103,8 +103,8 @@ class SDNIPSController(StatsCollector):
         now = time.time()
         for f in flows:
             if f["priority"] == PRIORITY_DROP:
-                self.ips.on_drop_stats(now, f["ipv4_src"], f["ip_proto"], f["packet_count"],
-                                       dpid=dpid)
+                self.ips.on_drop_stats(now, f["ipv4_src"], f["ipv4_dst"], f["ip_proto"],
+                                       f["packet_count"], dpid=dpid)
         if self.detector is not None:
             for b in self.ips.on_rows(rows):
                 self._apply_block(b)
@@ -130,22 +130,22 @@ class SDNIPSController(StatsCollector):
 
     # ---------------------------------------------------------- engelleme
     def _apply_block(self, block, renew=False):
-        key = (block.src, block.proto)
+        key = (block.src, block.dst, block.proto)
         loc = self.ip_to_location.get(block.src)
         dps = list(self.datapaths.values())
         self._forget_xids(key)
         for dp in dps:
-            dp.send_msg(delete_source_mod(dp, block.src, block.proto))
+            dp.send_msg(delete_source_mod(dp, block.src, block.dst, block.proto))
         edge = self.datapaths.get(loc[0]) if loc else None
         for dp in ([edge] if edge is not None else dps):
-            mod = drop_mod(dp, block.src, block.proto, self.cfg["drop_timeout"])
+            mod = drop_mod(dp, block.src, block.dst, block.proto, self.cfg["drop_timeout"])
             self._drop_xids[(dp.id, dp.set_xid(mod))] = key
             dp.send_msg(mod)
         self.blocked_sources.add(key)
         self.ips.mark_blocked(block, edge.id if edge is not None else None, renew=renew,
                               detail=None if edge is not None else "location_unknown")
-        self.logger.info("%s: %s proto=%s dpid=%s skor=%s", "yenilendi" if renew
-                         else "ENGELLENDİ", block.src, block.proto,
+        self.logger.info("%s: %s -> %s proto=%s dpid=%s skor=%s", "yenilendi" if renew
+                         else "ENGELLENDİ", block.src, block.dst, block.proto,
                          edge.id if edge is not None else "tümü", block.score)
 
     def _forget_xids(self, key):
@@ -159,15 +159,15 @@ class SDNIPSController(StatsCollector):
         if msg is not None and msg.reason == ofproto_v1_3.OFPRR_DELETE:
             return
         now = time.time()
-        src, proto = flow["ipv4_src"], flow["ip_proto"]
-        decision = self.ips.on_drop_removed(now, src, proto, flow["packet_count"],
-                                            dpid=dpid)
+        key = (flow["ipv4_src"], flow["ipv4_dst"], flow["ip_proto"])
+        decision = self.ips.on_drop_removed(now, key[0], key[1], key[2],
+                                            flow["packet_count"], dpid=dpid)
         if decision == "renew":
-            self._apply_block(Block(src, proto, now, None), renew=True)
+            self._apply_block(Block(key[0], key[1], key[2], now, None), renew=True)
         elif decision == "unblock":
-            self.blocked_sources.discard((src, proto))
-            self._forget_xids((src, proto))
-            self.logger.info("engel kalktı: %s proto=%s", src, proto)
+            self.blocked_sources.discard(key)
+            self._forget_xids(key)
+            self.logger.info("engel kalktı: %s -> %s proto=%s", *key)
 
     # ------------------------------------------------------------- günlük
     def _tick(self):
@@ -185,7 +185,7 @@ class SDNIPSController(StatsCollector):
             ofp = dp.ofproto
             key = self._drop_xids.get((dp.id, msg.xid))
             if key is not None:
-                self.ips.log(time.time(), "drop_rejected", key[0], key[1], dp.id,
+                self.ips.log(time.time(), "drop_rejected", key[0], key[1], key[2], dp.id,
                              detail="type=%s code=%s" % (msg.type, msg.code))
             elif (msg.type == ofp.OFPET_FLOW_MOD_FAILED
                   and msg.code == ofp.OFPFMFC_TABLE_FULL):

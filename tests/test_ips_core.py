@@ -15,7 +15,7 @@ except ImportError:
 
 from features import FEATURE_COLUMNS  # noqa: E402
 
-ATT, VICTIM = "10.0.0.6", "10.0.0.1"
+ATT, VICTIM, OTHER = "10.0.0.6", "10.0.0.1", "10.0.0.2"
 
 
 class FakeDetector(object):
@@ -35,9 +35,9 @@ class FakeDetector(object):
         return (X["pps"] / 1000.0).to_numpy()
 
 
-def row(ts, src=ATT, proto=17, pps=500.0):
+def row(ts, src=ATT, proto=17, pps=500.0, dst=VICTIM):
     r = {c: 0.0 for c in FEATURE_COLUMNS}
-    r.update(ts=ts, ipv4_src=src, ip_proto=proto, dpid=3, pps=pps)
+    r.update(ts=ts, ipv4_src=src, ipv4_dst=dst, ip_proto=proto, dpid=3, pps=pps)
     return r
 
 
@@ -78,7 +78,8 @@ class IPSCoreTest(unittest.TestCase):
     def test_blocks_after_two_detections_distinct_ts(self):
         self.assertEqual(self.core.on_rows([row(100.0)]), [])
         out = self.core.on_rows([row(103.0)])
-        self.assertEqual([(b.src, b.proto, b.ts) for b in out], [(ATT, 17, 103.0)])
+        self.assertEqual([(b.src, b.dst, b.proto, b.ts) for b in out],
+                         [(ATT, VICTIM, 17, 103.0)])
         self.assertAlmostEqual(out[0].score, 0.5)
         self.assertEqual(self.core.on_rows([row(104.0)]), [])
 
@@ -93,56 +94,64 @@ class IPSCoreTest(unittest.TestCase):
         self.assertEqual(self.core.on_rows([row(100.0, proto=17)]), [])
         self.assertEqual(self.core.on_rows([row(103.0, proto=6)]), [])
 
+    def test_key_includes_dst(self):
+        # saldırganın kurbana ve başka bir hosta giden akışları ayrı sayılır
+        self.assertEqual(self.core.on_rows([row(100.0, dst=VICTIM)]), [])
+        self.assertEqual(self.core.on_rows([row(103.0, dst=OTHER)]), [])
+        self.assertEqual(len(self.core.on_rows([row(106.0, dst=VICTIM)])), 1)
+        self.assertTrue(self.core.is_blocked(ATT, VICTIM, 17))
+        self.assertFalse(self.core.is_blocked(ATT, OTHER, 17))
+
     def test_detect_logged_once_per_key_per_batch(self):
         self.core.on_rows([row(100.0, pps=200.0), row(100.0, pps=900.0),
                            row(100.0, pps=300.0)])
         log = [r for r in self.read_log() if r["event"] == "detect"]
         self.assertEqual(len(log), 1)
         self.assertAlmostEqual(float(log[0]["score"]), 0.9)
-        self.assertEqual((log[0]["ipv4_src"], log[0]["ip_proto"], log[0]["detector"]),
-                         (ATT, "17", "fake"))
+        self.assertEqual((log[0]["ipv4_src"], log[0]["ipv4_dst"], log[0]["ip_proto"],
+                          log[0]["detector"]), (ATT, VICTIM, "17", "fake"))
 
     def test_block_is_logged(self):
         self.block()
         ev = [r["event"] for r in self.read_log()]
         self.assertIn("block", ev)
-        self.assertTrue(self.core.is_blocked(ATT, 17))
+        self.assertTrue(self.core.is_blocked(ATT, VICTIM, 17))
 
     def test_unblock_when_counter_idle(self):
         b = self.block()
-        self.core.on_drop_stats(110.0, b.src, b.proto, 5)
-        self.core.on_drop_stats(113.0, b.src, b.proto, 9)
-        self.assertEqual(self.core.on_drop_removed(163.0, b.src, b.proto, 9), "unblock")
-        self.assertFalse(self.core.is_blocked(ATT, 17))
+        self.core.on_drop_stats(110.0, b.src, b.dst, b.proto, 5)
+        self.core.on_drop_stats(113.0, b.src, b.dst, b.proto, 9)
+        self.assertEqual(self.core.on_drop_removed(163.0, b.src, b.dst, b.proto, 9), "unblock")
+        self.assertFalse(self.core.is_blocked(ATT, VICTIM, 17))
 
     def test_renew_when_counter_grew_recently(self):
         b = self.block()
-        self.core.on_drop_stats(110.0, b.src, b.proto, 5)
-        self.core.on_drop_stats(113.0, b.src, b.proto, 9)
-        self.assertEqual(self.core.on_drop_removed(120.0, b.src, b.proto, 9), "renew")
-        self.assertTrue(self.core.is_blocked(ATT, 17))
+        self.core.on_drop_stats(110.0, b.src, b.dst, b.proto, 5)
+        self.core.on_drop_stats(113.0, b.src, b.dst, b.proto, 9)
+        self.assertEqual(self.core.on_drop_removed(120.0, b.src, b.dst, b.proto, 9), "renew")
+        self.assertTrue(self.core.is_blocked(ATT, VICTIM, 17))
 
     def test_renew_when_final_count_exceeds_last_seen(self):
         b = self.block()
-        self.core.on_drop_stats(113.0, b.src, b.proto, 9)
-        self.assertEqual(self.core.on_drop_removed(170.0, b.src, b.proto, 12), "renew")
+        self.core.on_drop_stats(113.0, b.src, b.dst, b.proto, 9)
+        self.assertEqual(self.core.on_drop_removed(170.0, b.src, b.dst, b.proto, 12), "renew")
 
     def test_unblock_allows_reblock(self):
         b = self.block()
-        self.assertEqual(self.core.on_drop_removed(200.0, b.src, b.proto, 0), "unblock")
+        self.assertEqual(self.core.on_drop_removed(200.0, b.src, b.dst, b.proto, 0), "unblock")
         self.assertEqual(self.core.on_rows([row(210.0)]), [])
         self.assertEqual(len(self.core.on_rows([row(213.0)])), 1)
 
     def test_drop_counts_tracked_per_switch(self):
         b = self.block()
-        self.core.on_drop_stats(120.0, b.src, b.proto, 5, dpid=3)
-        self.core.on_drop_stats(121.0, b.src, b.proto, 0, dpid=1)
+        self.core.on_drop_stats(120.0, b.src, b.dst, b.proto, 5, dpid=3)
+        self.core.on_drop_stats(121.0, b.src, b.dst, b.proto, 0, dpid=1)
         # dpid 3'ün son sayacı 5; başka anahtarlayıcının 0'ı onu sıfırlamamalı
-        self.assertEqual(self.core.on_drop_removed(170.0, b.src, b.proto, 5, dpid=3),
+        self.assertEqual(self.core.on_drop_removed(170.0, b.src, b.dst, b.proto, 5, dpid=3),
                          "unblock")
 
     def test_unknown_drop_removed(self):
-        self.assertEqual(self.core.on_drop_removed(100.0, ATT, 17, 3), "unknown")
+        self.assertEqual(self.core.on_drop_removed(100.0, ATT, VICTIM, 17, 3), "unknown")
 
     def test_detector_exception_is_logged(self):
         core = self.m.IPSCore(FakeDetector(fail=True), "fake")

@@ -83,9 +83,9 @@ docs/        rapor, sunum, diyagramlar
 - Model, ölçekleyici ve öznitelik sırası tek bir `joblib` dosyasında birlikte kaydedilir.
 
 ### Önleme
-- DROP kuralı akış bazlıdır: `OFPMatch(eth_type=0x0800, ipv4_src=..., ip_proto=...)`, boş eylem listesi, `priority=100`, `hard_timeout` ile. Port kapatma yapılmaz.
+- DROP kuralı akış bazlıdır: `OFPMatch(eth_type=0x0800, ipv4_src=..., ipv4_dst=..., ip_proto=...)`, boş eylem listesi, `priority=100`, `hard_timeout` ile. Port kapatma yapılmaz. Hedef IP eşlemede: saldırganın başka hostlara meşru trafiği kesilmez ve DROP sayacını büyütüp engeli gereksiz yere yenilemez (`PROJE_PLANI.md` H8 uygulama notu). Onay penceresi ve engel anahtarı da `(ipv4_src, ipv4_dst, ip_proto)`.
 - Normal kuralların önceliği 1–10 aralığında kalır.
-- Onay kuralı: bir kaynak son 30 s içinde en az 2 tespit alınca engellenir (art arda pencere kuralı darbeli saldırıyı kaçırır). Değerler parametredir.
+- Onay kuralı: bir (kaynak, hedef, protokol) son 30 s içinde en az 2 tespit alınca engellenir (art arda pencere kuralı darbeli saldırıyı kaçırır). Değerler parametredir.
 - Sıralama: önce saldırganın mevcut kuralları `OFPFC_DELETE` ile silinir, sonra DROP kuralı yazılır. Tablo `flow_limit`'e dayanmışsa (tablo şişirme) DROP kuralı aksi hâlde reddedilir. Engellenen kaynak için yeni yönlendirme kuralı yazılmaz.
 - DROP kurallarının (priority 100) `FlowRemoved` olayları öznitelik verisi değildir; telemetriye katılmaz.
 - Kurban sunucu beyaz listededir; aynı kural için tekrar FlowMod gönderilmez.
