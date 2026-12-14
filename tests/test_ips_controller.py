@@ -25,6 +25,10 @@ class FakeDP(object):
     def send_msg(self, msg):
         self.sent.append(msg)
 
+    def set_xid(self, msg):
+        msg.xid = 1000 + len(self.sent)
+        return msg.xid
+
 
 def match_dict(m):
     return dict(m.items())
@@ -102,6 +106,135 @@ class HookTest(unittest.TestCase):
         c = self.make()
         c.flow_removed_handler(self.removed_ev(100))
         self.assertEqual(c.calls, [("removed_raw", 3, 100)])
+
+
+@unittest.skipUnless(HAVE_RYU, "Ryu yok (sistem Python'u)")
+class ConfigTest(unittest.TestCase):
+    def test_load_config_defaults(self):
+        from sdn_ips_controller import load_config
+        cfg = load_config({})
+        self.assertEqual(cfg["detector"], "ml")
+        self.assertTrue(cfg["model"].endswith(os.path.join("ml", "models", "model.joblib")))
+        self.assertTrue(cfg["thresholds"].endswith("thresholds.json"))
+        self.assertEqual((cfg["window_s"], cfg["min_detections"], cfg["drop_timeout"],
+                          cfg["renew_window_s"]), (30.0, 2, 60, 10.0))
+
+    def test_load_config_env_overrides(self):
+        from sdn_ips_controller import load_config
+        cfg = load_config({"LOWRATE_DETECTOR": "threshold_flow",
+                           "LOWRATE_CONFIRM_MIN": "3", "LOWRATE_CONFIRM_WINDOW": "20",
+                           "LOWRATE_DROP_TIMEOUT": "30", "LOWRATE_RENEW_WINDOW": "5"})
+        self.assertEqual((cfg["detector"], cfg["min_detections"], cfg["window_s"],
+                          cfg["drop_timeout"], cfg["renew_window_s"]),
+                         ("threshold_flow", 3, 20.0, 30, 5.0))
+
+    def test_unknown_detector_rejected(self):
+        from sdn_ips_controller import load_config
+        with self.assertRaises(ValueError):
+            load_config({"LOWRATE_DETECTOR": "svm"})
+
+    def test_make_detector_none_and_thresholds(self):
+        import tempfile
+        from detectors import FlowThresholdDetector, save_thresholds
+        from sdn_ips_controller import load_config, make_detector
+        self.assertIsNone(make_detector(load_config({"LOWRATE_DETECTOR": "none"})))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "t.json")
+            save_thresholds(path, {"threshold_flow": FlowThresholdDetector(
+                flow_count=5.0, new_flow_rate=2.0)})
+            det = make_detector(load_config({"LOWRATE_DETECTOR": "threshold_flow",
+                                             "LOWRATE_THRESHOLDS": path}))
+        self.assertIsInstance(det, FlowThresholdDetector)
+
+
+@unittest.skipUnless(HAVE_RYU, "Ryu yok (sistem Python'u)")
+class ControllerTest(unittest.TestCase):
+    def make(self, location=None):
+        import ips_core
+        from sdn_ips_controller import SDNIPSController, load_config
+        c = SDNIPSController.__new__(SDNIPSController)
+        c.cfg = load_config({})
+        c.datapaths = {1: FakeDP(1), 3: FakeDP(3)}
+        c.ip_to_location = location if location is not None else {ATT: (3, 3)}
+        c.blocked_sources = set()
+        c.table_full_errors = {}
+        c._drop_xids = {}
+        c.ips = ips_core.IPSCore(None, "ml")
+        c.detector = None
+        c.logger = SimpleNamespace(info=lambda *a, **k: None,
+                                   warning=lambda *a, **k: None,
+                                   exception=lambda *a, **k: self.fail(a))
+        return c, ips_core
+
+    def kinds(self, dp):
+        return [("del" if m.command == ofp.OFPFC_DELETE else "drop") for m in dp.sent]
+
+    def test_block_sends_delete_on_all_then_drop_on_edge(self):
+        c, m = self.make()
+        c._apply_block(m.Block(ATT, 17, 100.0, 0.9))
+        self.assertEqual(self.kinds(c.datapaths[1]), ["del"])
+        self.assertEqual(self.kinds(c.datapaths[3]), ["del", "drop"])
+        self.assertIn((ATT, 17), c.blocked_sources)
+        self.assertTrue(c.ips.is_blocked(ATT, 17))
+
+    def test_block_unknown_location_drops_everywhere(self):
+        c, m = self.make(location={})
+        c._apply_block(m.Block(ATT, 17, 100.0, 0.9))
+        self.assertEqual(self.kinds(c.datapaths[1]), ["del", "drop"])
+        self.assertEqual(self.kinds(c.datapaths[3]), ["del", "drop"])
+        self.assertEqual(c.ips._log[-1]["detail"], "location_unknown")
+
+    def drop_removed(self, c, ts_count):
+        flow = {"priority": 100, "ipv4_src": ATT, "ip_proto": 17, "packet_count": ts_count}
+        c._on_flow_removed_raw(3, flow, None)
+
+    def test_drop_removed_renew(self):
+        c, m = self.make()
+        c._apply_block(m.Block(ATT, 17, 100.0, 0.9))
+        c.ips.on_drop_stats(100.0, ATT, 17, 2)
+        self.drop_removed(c, 50)   # son görülenden fazla -> yenile
+        self.assertEqual(self.kinds(c.datapaths[3]), ["del", "drop", "del", "drop"])
+        self.assertIn((ATT, 17), c.blocked_sources)
+        self.assertEqual(c.ips._log[-1]["event"], "renew")
+
+    def test_drop_removed_unblock(self):
+        c, m = self.make()
+        c._apply_block(m.Block(ATT, 17, 0.0, 0.9))  # eski blok: sayaç hiç artmadı
+        self.drop_removed(c, 0)
+        self.assertNotIn((ATT, 17), c.blocked_sources)
+        self.assertEqual(self.kinds(c.datapaths[3]), ["del", "drop"])
+        self.drop_removed(c, 0)    # ikinci/bilinmeyen FlowRemoved: sessiz
+        self.assertEqual(self.kinds(c.datapaths[3]), ["del", "drop"])
+
+    def test_poll_rows_feed_drop_stats(self):
+        c, m = self.make()
+        c._apply_block(m.Block(ATT, 17, 0.0, 0.9))
+        c._on_poll_rows(3, [{"priority": 100, "ipv4_src": ATT, "ip_proto": 17,
+                             "packet_count": 7}], [])
+        self.assertEqual(c.ips._drops[(ATT, 17)]["last_count"], 7)
+
+
+@unittest.skipUnless(HAVE_RYU, "Ryu yok (sistem Python'u)")
+class EventletPredictTest(unittest.TestCase):
+    def test_ml_predict_under_eventlet(self):
+        import subprocess
+        repo = os.path.join(os.path.dirname(__file__), "..")
+        model = os.path.join(repo, "ml", "models", "model.joblib")
+        if not os.path.exists(model):
+            self.skipTest("model.joblib yok")
+        code = (
+            "import eventlet; eventlet.monkey_patch()\n"
+            "import sys, time; sys.path.insert(0, 'controller')\n"
+            "import numpy as np, pandas as pd\n"
+            "from detectors import MLDetector\n"
+            "d = MLDetector(bundle_path=%r)\n"
+            "X = pd.DataFrame(np.random.rand(1000, len(d.bundle['feature_columns'])),"
+            " columns=d.bundle['feature_columns'])\n"
+            "d.predict(X); t = time.perf_counter(); d.predict(X)\n"
+            "print((time.perf_counter() - t) * 1000)\n" % model)
+        out = subprocess.run([sys.executable, "-c", code], cwd=repo, timeout=120,
+                             capture_output=True, text=True, check=True)
+        self.assertLess(float(out.stdout.strip().splitlines()[-1]), 50.0)
 
 
 if __name__ == "__main__":

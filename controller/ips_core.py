@@ -58,12 +58,13 @@ class IPSCore(object):
         """Satırları sınıflandırır; bu çağrıda engellenecek Block listesi."""
         if not rows:
             return []
+        import numpy as np
         import pandas as pd
         try:
             X = pd.DataFrame(rows)[FEATURE_COLUMNS]
-            pred = self.detector.predict(X)
+            pred = np.asarray(self.detector.predict(X))
             score_fn = getattr(self.detector, "score", None)
-            scores = score_fn(X) if score_fn is not None else None
+            scores = np.asarray(score_fn(X)) if score_fn is not None else None
         except Exception as exc:
             self.log(rows[0]["ts"], "error", detail=repr(exc)[:200])
             return []
