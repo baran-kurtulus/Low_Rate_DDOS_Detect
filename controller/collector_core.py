@@ -17,10 +17,11 @@ LIVE_FIELDS = ID_COLUMNS + FEATURE_COLUMNS
 
 
 class CollectorCore(object):
-    def __init__(self, out_dir, run_id, flow_limit, poll_period):
+    def __init__(self, out_dir, run_id, flow_limit, poll_period, ignore_deleted=False):
         self.out_dir = out_dir
         self.run_id = run_id
-        self.extractor = FeatureExtractor(flow_limit, poll_period, run_id=run_id)
+        self.extractor = FeatureExtractor(flow_limit, poll_period, run_id=run_id,
+                                          ignore_deleted=ignore_deleted)
         self._seq = 0
         self._flows = []
         self._switch = []
@@ -60,7 +61,7 @@ class CollectorCore(object):
                "source": "removed", "removed_reason": reason}
         row.update(flow)
         self._flows.append(row)
-        out = self.extractor.on_flow_removed(ts, dpid, flow)
+        out = self.extractor.on_flow_removed(ts, dpid, flow, reason)
         if out is not None:
             self._live.append(out)
         return out

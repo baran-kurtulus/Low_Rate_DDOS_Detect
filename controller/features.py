@@ -21,6 +21,11 @@ Kurallar (spec: docs/superpowers/specs/2026-12-13-h5-veri-toplama-design.md):
     okumadır: hız = sayaç / süre. Sonra hız = Δsayaç / Δts. Sıfıra bölme yok.
   - Pencere öznitelikleri aynı poll'daki, aynı kenar anahtarlayıcıdaki, aynı
     kaynaklı akışlar üzerinden; FlowRemoved satırı son poll görüntüsünü kullanır.
+  - ignore_deleted=True (yalnızca IPS koşuları): nedeni OFPRR_DELETE olan
+    FlowRemoved (IPS'in engelleme sırasında sildiği kurallar) satır üretmez ve
+    yeni akış hızına girmez; trafik değil, kontrolcü eylemidir. Akış bellekten
+    düşülür. Toplama koşularında (varsayılan False) bu kayıtlar yalnızca ağ
+    kapanırken oluşur ve eskisi gibi işlenir; eğitim verisi değişmez.
 """
 
 TCP, UDP, ICMP = 6, 17, 1
@@ -29,6 +34,7 @@ PRIORITY_IP = 10
 PRIORITY_TABLE_MISS = 0
 MIN_DURATION = 1e-6
 SINGLE_PKT_MAX = 2
+REMOVED_DELETE = 2   # OFPRR_DELETE: kural kontrolcü tarafından silindi
 
 ID_COLUMNS = ["ts", "run_id", "dpid", "source", "ipv4_src", "ipv4_dst",
               "ip_proto", "l4_src", "l4_dst"]
@@ -72,8 +78,9 @@ def _zero_context():
 
 
 class FeatureExtractor(object):
-    def __init__(self, flow_limit, poll_period, run_id=""):
+    def __init__(self, flow_limit, poll_period, run_id="", ignore_deleted=False):
         self.flow_limit = flow_limit
+        self.ignore_deleted = ignore_deleted
         self.poll_period = poll_period
         self.run_id = run_id
         self.skipped_unknown_location = 0
@@ -125,7 +132,7 @@ class FeatureExtractor(object):
                 rows.append(self._row(ts, dpid, "stats", rec, pps, bps, 0, ctx))
         return rows
 
-    def on_flow_removed(self, ts, dpid, flow):
+    def on_flow_removed(self, ts, dpid, flow, reason=None):
         if not _is_ip_rule(flow):
             return None
         loc = self._location.get(flow["ipv4_src"])
@@ -134,6 +141,8 @@ class FeatureExtractor(object):
         key = flow_key(dpid, flow)
         mem = self._prev.get(dpid, {})
         prev = mem.pop(key, None)
+        if self.ignore_deleted and reason == REMOVED_DELETE:
+            return None
         if prev is None:
             k = (dpid, flow["ipv4_src"])
             self._unseen_removed[k] = self._unseen_removed.get(k, 0) + 1

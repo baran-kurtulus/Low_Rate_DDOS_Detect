@@ -20,6 +20,7 @@ anahtarlayıcılarda silinir, ardından DROP kenar anahtarlayıcıya yazılır.
 Kararlar <out_dir>/mitigation_log.csv'ye yazılır.
 """
 
+import json
 import os
 import sys
 import time
@@ -34,6 +35,7 @@ from ryu.controller.handler import MAIN_DISPATCHER, set_ev_cls  # noqa: E402
 from ryu.lib import hub  # noqa: E402
 from ryu.ofproto import ofproto_v1_3  # noqa: E402
 
+import raw_schema as rs  # noqa: E402
 import roles  # noqa: E402
 from base_switch import PRIORITY_DROP, delete_source_mod, drop_mod  # noqa: E402
 from detectors import MLDetector, load_thresholds  # noqa: E402
@@ -69,10 +71,21 @@ def make_detector(cfg):
     return load_thresholds(cfg["thresholds"])[det]
 
 
+def write_ips_config(out_dir, cfg):
+    """Koşu dizinine dedektör yapılandırması; build_features oynatması bu
+    dosyayı görünce silme nedenli FlowRemoved'ları öznitelikten çıkarır."""
+    os.makedirs(out_dir, exist_ok=True)
+    with open(os.path.join(out_dir, rs.IPS_CONFIG), "w") as fh:
+        json.dump(dict(cfg, ignore_deleted=True), fh, indent=1, sort_keys=True)
+
+
 class SDNIPSController(StatsCollector):
+    IGNORE_DELETED = True
+
     def __init__(self, *args, **kwargs):
         super(SDNIPSController, self).__init__(*args, **kwargs)
         self.cfg = load_config(os.environ)
+        write_ips_config(self.core.out_dir, self.cfg)
         self.detector = make_detector(self.cfg)   # model bir kez yüklenir
         self.ips = IPSCore(self.detector, self.cfg["detector"], roles.WHITELIST_IPS,
                            self.cfg["window_s"], self.cfg["min_detections"],

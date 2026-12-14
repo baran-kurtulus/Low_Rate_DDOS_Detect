@@ -53,13 +53,18 @@ def flow_record(match_get, stat):
 
 
 class StatsCollector(BaseSwitch):
+    # IPS kontrolcüsü True yapar: kendi silmelerinin FlowRemoved'ları öznitelik
+    # üretmez (features.FeatureExtractor.ignore_deleted).
+    IGNORE_DELETED = False
+
     def __init__(self, *args, **kwargs):
         super(StatsCollector, self).__init__(*args, **kwargs)
         run_id = os.environ.get("LOWRATE_RUN_ID", "manual")
         out_dir = os.environ.get("LOWRATE_OUT_DIR",
                                  os.path.join(REPO_DIR, "data", "raw", run_id))
         flow_limit = int(os.environ.get("LOWRATE_FLOW_LIMIT", "1000"))
-        self.core = CollectorCore(out_dir, run_id, flow_limit, POLL_PERIOD)
+        self.core = CollectorCore(out_dir, run_id, flow_limit, POLL_PERIOD,
+                                  ignore_deleted=self.IGNORE_DELETED)
         self.proc = psutil.Process()
         self.proc.cpu_percent(None)
         self.poll_id = 0

@@ -19,13 +19,16 @@ from collector_core import LIVE_FIELDS  # noqa: E402
 from features import FeatureExtractor  # noqa: E402
 
 DEFAULT_FLOW_LIMIT = 1000
+# IPS kontrolcüsünün koşu dizinine yazdığı yapılandırma; varsa oynatma, canlı
+# taraf gibi silme nedenli FlowRemoved'ları öznitelikten çıkarır.
+IPS_CONFIG = rs.IPS_CONFIG
 POLL_PERIOD = 3.0
 MAX_DIFFS = 20
 
 
 def _events(run_dir):
     """seq -> olay. Olay: ("loc", args) | ("poll", ts, dpid, flows, switch) |
-    ("removed", ts, dpid, flow)."""
+    ("removed", ts, dpid, flow, reason)."""
     events = {}
     for row in rs.read_rows(os.path.join(run_dir, rs.RAW_LOCATIONS)):
         seq, ts, ip, dpid, port = rs.parse_location_row(row)
@@ -35,9 +38,9 @@ def _events(run_dir):
         seq, ts, _poll_id, dpid, rec = rs.parse_switch_row(row)
         polls[seq] = [ts, dpid, [], rec]
     for row in rs.read_rows(os.path.join(run_dir, rs.RAW_FLOWS)):
-        seq, ts, _poll_id, dpid, source, _reason, rec = rs.parse_flow_row(row)
+        seq, ts, _poll_id, dpid, source, reason, rec = rs.parse_flow_row(row)
         if source == "removed":
-            events[seq] = ("removed", ts, dpid, rec)
+            events[seq] = ("removed", ts, dpid, rec, reason)
         elif seq in polls:
             polls[seq][2].append(rec)
         # anahtarlayıcı satırı yarım kalmış poll (flush kesildi): atlanır
@@ -46,9 +49,14 @@ def _events(run_dir):
     return events
 
 
+def is_ips_run(run_dir):
+    return os.path.exists(os.path.join(run_dir, IPS_CONFIG))
+
+
 def replay(run_dir, run_id, flow_limit, poll_period=POLL_PERIOD,
            return_extractor=False):
-    fx = FeatureExtractor(flow_limit, poll_period, run_id=run_id)
+    fx = FeatureExtractor(flow_limit, poll_period, run_id=run_id,
+                          ignore_deleted=is_ips_run(run_dir))
     rows = []
     events = _events(run_dir)
     for seq in sorted(events):

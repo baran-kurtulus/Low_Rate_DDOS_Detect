@@ -32,6 +32,7 @@ RAW_SWITCH = "raw_switch.csv.gz"
 RAW_LOCATIONS = "raw_locations.csv"
 CONTROLLER_LOAD = "controller_load.csv"
 FEATURES_LIVE = "features_live.csv.gz"
+IPS_CONFIG = "ips_config.json"   # yalnızca IPS koşuları (sdn_ips_controller)
 
 _FLOW_RECORD_INT = ("priority", "eth_type", "ip_proto", "l4_src", "l4_dst",
                     "duration_sec", "duration_nsec", "packet_count", "byte_count")

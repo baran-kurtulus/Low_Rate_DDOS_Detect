@@ -4,6 +4,7 @@ import unittest
 from types import SimpleNamespace
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "controller"))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "ml"))
 
 try:
     from ryu.ofproto import ofproto_v1_3 as ofp
@@ -127,6 +128,19 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual((cfg["detector"], cfg["min_detections"], cfg["window_s"],
                           cfg["drop_timeout"], cfg["renew_window_s"]),
                          ("threshold_flow", 3, 20.0, 30, 5.0))
+
+    def test_ips_run_ignores_deleted_and_writes_config(self):
+        import json
+        import tempfile
+        import build_features
+        from sdn_ips_controller import SDNIPSController, load_config, write_ips_config
+        self.assertTrue(SDNIPSController.IGNORE_DELETED)
+        with tempfile.TemporaryDirectory() as tmp:
+            write_ips_config(tmp, load_config({"LOWRATE_DETECTOR": "none"}))
+            self.assertTrue(build_features.is_ips_run(tmp))
+            with open(os.path.join(tmp, build_features.IPS_CONFIG)) as fh:
+                cfg = json.load(fh)
+        self.assertEqual((cfg["detector"], cfg["ignore_deleted"]), ("none", True))
 
     def test_unknown_detector_rejected(self):
         from sdn_ips_controller import load_config
