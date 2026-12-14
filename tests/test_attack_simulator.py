@@ -42,6 +42,22 @@ class FixedSourcePortTest(unittest.TestCase):
         self.assertNotIn("-s", argv)
 
 
+class IcmpPayloadTest(unittest.TestCase):
+    """Saldırı ICMP'si meşru ping'le aynı boyutta olmalı (56 bayt veri, 98 bayt
+    çerçeve); aksi hâlde model paket boyutundan saldırıyı ezberler."""
+
+    def test_low_icmp_default_payload_matches_ping(self):
+        argv, params = hping_args(sim.attack_low_icmp, 100000, 60)
+        self.assertEqual(argv[argv.index("-d") + 1], "56")
+        self.assertEqual(params["data"], 56)
+
+    def test_low_icmp_payload_cli(self):
+        with mock.patch.object(sim, "attack_low_icmp") as atk, \
+                mock.patch.object(sim.attack_log, "AttackLogWriter"):
+            sim.main(["--attacker-ip", "10.0.0.6", "low-icmp", "--data", "0"])
+        self.assertEqual(atk.call_args[0][-1], 0)
+
+
 class FakeClock(object):
     """time.time/time.sleep yerine: sleep saati ilerletir, gönderim anları kaydedilir."""
     def __init__(self, send_cost=0.0):

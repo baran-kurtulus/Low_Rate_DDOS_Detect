@@ -24,6 +24,28 @@ class CollectPlanTest(unittest.TestCase):
         self.assertEqual(sc["probe"], {"client": "h4", "target": "h1"})
         self.assertEqual(sc["attacks"][0]["params"], {"dport": 53, "interval_us": 50000})
 
+    def test_attacker_legit_variant(self):
+        sc = cp.scenario_dict("slow-udp", "test-al")
+        self.assertEqual(sc["legit"]["attacker_clients"], ["h6"])
+        self.assertEqual(sc["legit"]["attacker_targets"], ["h2"])
+        self.assertEqual(sc["attacks"][0]["params"], {"dport": 53, "interval_us": 70000})
+        self.assertNotIn("attacker_clients", cp.scenario_dict("slow-udp", "test")["legit"])
+        lo = cp.scenario_dict("legit_only", "v1-al")
+        self.assertEqual(lo["legit"]["attacker_clients"], ["h6", "h9"])
+        self.assertEqual(lo["attacks"], [])
+
+    def test_attacker_legit_runs_appended(self):
+        runs = cp.build_runs()
+        al = sorted((r.kind, r.variant, r.split) for r in runs if r.variant.endswith("-al"))
+        self.assertEqual(al, sorted(
+            [(k, "v1-al", "train") for k in cp.VARIANTS]
+            + [(k, "test-al", "test") for k in cp.VARIANTS]
+            + [("legit_only", "v1-al", "test")]))
+        old = {(r.kind, r.variant, r.repeat): r.seed_base for r in runs
+               if not r.variant.endswith("-al")}
+        self.assertEqual(old[("syn-pulse", "v1", 1)], 1000)
+        self.assertEqual(old[("mixed", "v1", 2)], 1300)
+
     def test_table_flood_uses_h9_and_h7_probe(self):
         sc = cp.scenario_dict("table-flood", "test")
         self.assertEqual({a["host"] for a in sc["attacks"]}, {"h9"})
@@ -61,10 +83,10 @@ class CollectPlanTest(unittest.TestCase):
 
     def test_build_runs_counts_and_splits(self):
         runs = cp.build_runs()
-        self.assertEqual(len(runs), 31)
-        self.assertEqual(sum(r.split == "test" for r in runs), 11)
-        self.assertEqual(len({r.seed_base for r in runs}), 31)
-        self.assertEqual(len({(r.kind, r.variant, r.repeat) for r in runs}), 31)
+        self.assertEqual(len(runs), 40)
+        self.assertEqual(sum(r.split == "test" for r in runs), 16)
+        self.assertEqual(len({r.seed_base for r in runs}), 40)
+        self.assertEqual(len({(r.kind, r.variant, r.repeat) for r in runs}), 40)
         tests = {(r.kind, r.variant, r.repeat) for r in runs if r.split == "test"}
         self.assertIn(("legit_only", "v1", 3), tests)
         self.assertIn(("mixed", "v1", 2), tests)

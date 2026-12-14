@@ -97,7 +97,21 @@ def validate_scenario(data, source="<veri>"):
     for h in targets:
         if h not in roles.HOSTS:
             raise ScenarioError("%s: bilinmeyen host %r" % (source, h))
-    sc["legit"] = {"clients": clients, "targets": targets}
+    # Saldırgan hostların meşru trafiği (ek toplama): yalnızca kurban dışı
+    # hedeflere; etiketleme saldırgan -> kurban akışlarını saldırı sayar.
+    a_clients = list(legit.get("attacker_clients", []))
+    a_targets = list(legit.get("attacker_targets", [h for h in roles.HOSTS
+                                                   if roles.HOSTS[h]["role"] == roles.SERVER]))
+    for h in a_clients:
+        _require_role(h, roles.ATTACKER, source, "legit.attacker_clients")
+    for h in a_targets:
+        if h not in roles.HOSTS:
+            raise ScenarioError("%s: bilinmeyen host %r" % (source, h))
+        if roles.HOSTS[h]["role"] == roles.VICTIM:
+            raise ScenarioError("%s: legit.attacker_targets kurbanı içeremez (%s)"
+                                % (source, h))
+    sc["legit"] = {"clients": clients, "targets": targets,
+                   "attacker_clients": a_clients, "attacker_targets": a_targets}
 
     for i, atk in enumerate(sc["attacks"]):
         where = "%s: attacks[%d]" % (source, i)

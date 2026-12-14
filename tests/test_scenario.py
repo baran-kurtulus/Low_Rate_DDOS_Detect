@@ -52,6 +52,29 @@ class ScenarioValidateTest(unittest.TestCase):
         with self.assertRaises(sc.ScenarioError):
             sc.validate_scenario(d)
 
+    def test_attacker_clients_default_to_server_target(self):
+        d = base(); d["legit"]["attacker_clients"] = ["h6"]
+        s = sc.validate_scenario(d)
+        self.assertEqual(s["legit"]["attacker_clients"], ["h6"])
+        self.assertEqual(s["legit"]["attacker_targets"], ["h2"])
+
+    def test_attacker_clients_must_be_attackers(self):
+        d = base(); d["legit"]["attacker_clients"] = ["h4"]
+        with self.assertRaises(sc.ScenarioError):
+            sc.validate_scenario(d)
+
+    def test_attacker_targets_exclude_victim(self):
+        # Etiketleme saldırgan -> kurban akışlarını saldırı sayar; saldırganın
+        # meşru trafiği kurbana gidemez.
+        d = base(); d["legit"]["attacker_clients"] = ["h6"]
+        d["legit"]["attacker_targets"] = ["h1"]
+        with self.assertRaises(sc.ScenarioError):
+            sc.validate_scenario(d)
+
+    def test_no_attacker_clients_by_default(self):
+        s = sc.validate_scenario(base())
+        self.assertEqual(s["legit"]["attacker_clients"], [])
+
     def test_attack_default_target_is_victim(self):
         d = base(); d["attacks"] = [{"host": "h6", "type": "syn-pulse",
                                      "start": 0, "duration": 10}]

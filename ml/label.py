@@ -8,10 +8,12 @@ Kurallar (spec Bölüm 5):
       türünün protokolü ve ts ∈ [start_ts, end_ts + 14]. Pay: darbe dilimleri
       kısa, ama akış kaydı sonraki sorguda (≤ 3 s) veya FlowRemoved ile
       (idle_timeout 10 s sonra) gelir: 10 + 3 + 1 = 14 s.
-  label=-1: saldırgan IP'den gelip hiçbir uygun pencereye düşmeyen satır
-      (beklenmeyen durum; sayılır ve raporlanır).
-  attack_side_effect=1: ipv4_dst saldırgan ve ts o saldırganın penceresinde
-      (kurbanın yanıtları); label 0 kalır.
+      Ayrıca ipv4_dst saldırının hedefi (kurban) olmalı.
+  label=-1: saldırgandan kurbana giden ve hiçbir uygun pencereye düşmeyen satır
+      (beklenmeyen durum; sayılır ve raporlanır). Saldırgan hostun başka
+      hostlara meşru trafiği (ek toplama, "-al" koşuları) label 0'dır.
+  attack_side_effect=1: kurbandan saldırgana giden satır ve ts o saldırganın
+      penceresinde (kurbanın yanıtları); label 0 kalır.
 """
 
 import argparse
@@ -27,7 +29,7 @@ ATTACK_PROTO = {"syn_pulse": 6, "table_flood": 6, "slow_udp": 17,
 LABEL_MARGIN_S = 14.0
 
 
-def label_frame(df, episodes, attacker_ips):
+def label_frame(df, episodes, attacker_ips, victim_ips=("10.0.0.1",)):
     out = df.copy()
     out["label"] = 0
     out["attack_type"] = ""
@@ -35,15 +37,19 @@ def label_frame(df, episodes, attacker_ips):
     if out.empty:
         return out
     last_ts = out["ts"].max()
-    out.loc[out["ipv4_src"].isin(list(attacker_ips)), "label"] = -1
+    targets = {e["target_ip"] for e in episodes} or set(victim_ips)
+    out.loc[out["ipv4_src"].isin(list(attacker_ips))
+            & out["ipv4_dst"].isin(list(targets)), "label"] = -1
     for e in episodes:
         end = e["end_ts"] if e["end_ts"] is not None else last_ts
         in_win = (out["ts"] >= e["start_ts"]) & (out["ts"] <= end + LABEL_MARGIN_S)
         atk = (in_win & (out["ipv4_src"] == e["attacker_ip"])
+               & (out["ipv4_dst"] == e["target_ip"])
                & (out["ip_proto"] == ATTACK_PROTO[e["attack_type"]]))
         out.loc[atk, "label"] = 1
         out.loc[atk, "attack_type"] = e["attack_type"]
-        side = in_win & (out["ipv4_dst"] == e["attacker_ip"])
+        side = (in_win & (out["ipv4_src"] == e["target_ip"])
+                & (out["ipv4_dst"] == e["attacker_ip"]))
         out.loc[side, "attack_side_effect"] = 1
     return out
 
@@ -63,7 +69,7 @@ def main(argv=None):
     df = pd.read_csv(args.features)
     episodes = attack_log.read_episodes(args.attack_log) \
         if os.path.exists(args.attack_log) else []
-    out = label_frame(df, episodes, roles.ATTACKER_IPS)
+    out = label_frame(df, episodes, roles.ATTACKER_IPS, (roles.VICTIM_IP,))
     out.to_csv(args.out, index=False)
     print("satır: %d" % len(out))
     print(out["label"].value_counts().sort_index().to_string())

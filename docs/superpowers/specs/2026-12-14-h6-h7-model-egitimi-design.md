@@ -91,3 +91,28 @@ kontrolcü entegrasyonu (H8), canlı deneyler (H9).
   yeni bilgi getirmez; reddedildi.
 - Ek veri toplama: ancak düşük oranlı türlerde F1 < %75 kalırsa, yeni
   bölümlerle.
+
+## Ek toplama: emülasyon izlerinin kırılması (2026-12-14, kullanıcı onayladı)
+
+İlk eğitimde karar ağacının kararlarının %94'ü iki kaynak bağlam özniteliğinden
+geldi. İki emülasyon izi saptandı: (1) saldırgan hostlar yalnızca saldırı
+trafiği üretiyordu (kaynak başına 1–2 akış; meşru hostlarda 15–18), (2) hping3
+ICMP'si 42 bayttı, meşru ping 98 bayt. Ayrılmış test varyantları bunu
+yakalayamaz, çünkü izler testte de vardır.
+
+- `attack_simulator.py low-icmp` artık `-d 56` gönderir (meşru ping'le aynı
+  98 baytlık çerçeve); `--data` ile değiştirilebilir ve attack_log'a yazılır.
+  Bu varsayılan sonraki tüm koşular (H9 dahil) için geçerlidir.
+- Senaryoya `legit.attacker_clients` / `legit.attacker_targets` (varsayılan
+  h2) eklendi: saldırgan hostlar saldırı süresince meşru istemci de çalıştırır.
+  Hedefler kurbanı içeremez.
+- Etiketleme: saldırı satırı için `ipv4_dst == target_ip` da gerekir; −1
+  yalnızca saldırgandan kurbana giden beklenmeyen satırlardır; saldırganın
+  başka hostlara trafiği 0'dır; side-effect yalnızca kurbandan saldırgana
+  giden satırlardır. İlk 31 koşuda saldırganlar yalnızca kurbanla konuştuğu
+  için etiketler değişmez (prepare_all ile doğrulanır).
+- 9 koşu (`-al` sonekli varyantlar): dört düşük oranlı tür için birer `v1-al`
+  (train) ve `test-al` (test), bir `legit_only v1-al` (test). İlk 31 koşunun
+  seed_base'i değişmez.
+- Değerlendirme: önce mevcut model yeni test koşularında ölçülür (izlere
+  bağımlılık), sonra tüm veriyle yeniden eğitilir.
