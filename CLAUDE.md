@@ -44,6 +44,8 @@ python3 experiments/collect.py --pilot       # kısa deneme -> data/raw/pilot/
 python3 experiments/collect.py --resume      # tam toplama; başarılı koşuları atlar
 .venv/bin/python ml/build_features.py data/raw/<run_id> --check   # oynatma = canlı mı
 .venv/bin/python ml/prepare_all.py           # data/processed/dataset.csv.gz + collection_summary.csv
+.venv/bin/python ml/insdn_experiment.py       # InSDN karşılaştırması (~7 dk; Ryu/Mininet kapalıyken); veri: data/raw/insdn/InSDN_DatasetCSV/*.csv
+.venv/bin/python ml/insdn_checks.py           # InSDN sonuçlarının denetimi (~5 dk); yorum ve veri kaynağı: docs/insdn_deneyi.md
 .venv/bin/python ml/train.py                  # eşikler + 7 model, karşılaştırma, ml/models/model.joblib (Ryu/Mininet kapalıyken; ~5 dk)
 # H8 canlı engelleme: kısa koşu (260 s) + özet
 python3 experiments/collect.py --pilot --detector ml --only "^slow-udp test-al r1$" --out data/raw/ips_smoke
