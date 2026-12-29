@@ -25,7 +25,8 @@ FLOW_FIELDS = ["seq", "ts", "poll_id", "dpid", "source", "removed_reason",
 SWITCH_FIELDS = ["seq", "ts", "poll_id", "dpid", "packet_in_total",
                  "table_full_errors_total", "flow_count", "reply_latency_ms"]
 LOCATION_FIELDS = ["seq", "ts", "ipv4", "dpid", "port"]
-LOAD_FIELDS = ["ts", "poll_id", "cycle_ms", "n_flows", "cpu_percent", "rss_mb"]
+LOAD_FIELDS = ["ts", "poll_id", "cycle_ms", "n_flows", "cpu_percent", "rss_mb",
+               "infer_ms", "infer_rows"]   # son ikisi yalnızca IPS koşularında dolu
 
 RAW_FLOWS = "raw_flows.csv.gz"
 RAW_SWITCH = "raw_switch.csv.gz"

@@ -142,7 +142,8 @@ class ConfigTest(unittest.TestCase):
             self.assertTrue(build_features.is_ips_run(tmp))
             with open(os.path.join(tmp, build_features.IPS_CONFIG)) as fh:
                 cfg = json.load(fh)
-        self.assertEqual((cfg["detector"], cfg["ignore_deleted"]), ("none", True))
+        self.assertEqual((cfg["detector"], cfg["ignore_deleted"], cfg["poll_period"]),
+                         ("none", True, 3.0))
 
     def test_unknown_detector_rejected(self):
         from sdn_ips_controller import load_config
@@ -175,6 +176,9 @@ class ControllerTest(unittest.TestCase):
         c.blocked_sources = set()
         c.table_full_errors = {}
         c._drop_xids = {}
+        c._rejected = set()
+        c._infer = [0.0, 0]
+        c._port_keys = {}
         c.ips = ips_core.IPSCore(None, "ml")
         c.detector = None
         c.logger = SimpleNamespace(info=lambda *a, **k: None,
@@ -229,6 +233,82 @@ class ControllerTest(unittest.TestCase):
         for i in range(5):
             c._apply_block(m.Block(ATT, VICTIM, 17, 100.0 + i, None), renew=i > 0)
         self.assertEqual(len(c._drop_xids), 1)
+
+    def reject(self, c, dpid=3):
+        xid = [m.xid for m in c.datapaths[dpid].sent if m.command == ofp.OFPFC_ADD][-1]
+        msg = SimpleNamespace(datapath=c.datapaths[dpid], xid=xid,
+                              type=ofp.OFPET_FLOW_MOD_FAILED, code=ofp.OFPFMFC_TABLE_FULL)
+        c.error_msg_handler(SimpleNamespace(msg=msg))
+
+    def test_rejected_drop_retried_until_accepted(self):
+        c, m = self.make()
+        c._apply_block(m.Block(ATT, VICTIM, 6, 100.0, 0.9))
+        self.reject(c)
+        c._retry_rejected()
+        self.reject(c)          # ikinci deneme de reddedildi
+        c._retry_rejected()
+        c._retry_rejected()     # kabul edildi: yeni mesaj yok
+        self.assertEqual(self.kinds(c.datapaths[3]), ["del", "drop"] * 3)
+        self.assertEqual([e["event"] for e in c.ips._log],
+                         ["block", "drop_rejected", "drop_retry", "drop_rejected",
+                          "drop_retry"])
+
+    def test_rejected_drop_not_retried_after_unblock(self):
+        c, m = self.make()
+        c._apply_block(m.Block(ATT, VICTIM, 6, 100.0, 0.9))
+        self.reject(c)
+        c.blocked_sources.clear()
+        c._retry_rejected()
+        self.assertEqual(self.kinds(c.datapaths[3]), ["del", "drop"])
+
+    def test_infer_stats_accumulate_and_reset(self):
+        c, m = self.make()
+        c.detector = object()
+        c.ips = SimpleNamespace(on_rows=lambda rows: [])
+        c._classify([1, 2])
+        c._classify([3])
+        ms, n = c._take_infer_stats()
+        self.assertEqual(n, 3)
+        self.assertGreaterEqual(ms, 0.0)
+        self.assertEqual(c._take_infer_stats()[1], 0)
+
+    def test_default_mode_is_flow(self):
+        from sdn_ips_controller import load_config
+        self.assertEqual(load_config({})["block_mode"], "flow")
+        with self.assertRaises(ValueError):
+            load_config({"LOWRATE_BLOCK_MODE": "vlan"})
+
+    def port_removed(self, c, count):
+        flow = {"priority": 100, "ipv4_src": None, "ipv4_dst": None, "ip_proto": None,
+                "in_port": 3, "packet_count": count}
+        c._on_flow_removed_raw(3, flow, SimpleNamespace(reason=ofp.OFPRR_HARD_TIMEOUT))
+
+    def test_port_mode_blocks_edge_port_once_per_host(self):
+        c, m = self.make()
+        c.cfg["block_mode"] = "port"
+        c._apply_block(m.Block(ATT, VICTIM, 17, 100.0, 0.9))
+        c._apply_block(m.Block(ATT, OTHER, 6, 101.0, 0.9))    # port zaten kapalı
+        self.assertEqual(self.kinds(c.datapaths[1]), ["del"])
+        self.assertEqual(self.kinds(c.datapaths[3]), ["del", "drop"])
+        self.assertEqual(match_dict(c.datapaths[3].sent[0].match),
+                         {"eth_type": 0x0800, "ipv4_src": ATT})
+        self.assertEqual(match_dict(c.datapaths[3].sent[1].match), {"in_port": 3})
+        self.assertFalse(c.ips.is_blocked(ATT, OTHER, 6))
+
+    def test_port_mode_renew_then_unblock(self):
+        c, m = self.make()
+        c.cfg["block_mode"] = "port"
+        c._apply_block(m.Block(ATT, VICTIM, 17, 0.0, 0.9))
+        c._on_poll_rows(3, [{"priority": 100, "ipv4_src": None, "ipv4_dst": None,
+                             "ip_proto": None, "in_port": 3, "packet_count": 7}], [])
+        self.assertEqual(c.ips._drops[(ATT, VICTIM, 17)]["counts"][3], 7)
+        self.port_removed(c, 50)
+        self.assertEqual(c.ips._log[-1]["event"], "renew")
+        self.assertEqual(c._port_keys, {(3, 3): (ATT, VICTIM, 17)})
+        c.ips._drops[(ATT, VICTIM, 17)]["last_grow_ts"] = 0.0
+        self.port_removed(c, 0)
+        self.assertEqual(c.ips._log[-1]["event"], "unblock")
+        self.assertEqual((c._port_keys, c.blocked_sources), ({}, set()))
 
     def test_drop_removed_renew(self):
         c, m = self.make()

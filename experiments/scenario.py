@@ -19,6 +19,7 @@ Senaryo biçimi (YAML), traffic/scenarios/ altında. Örnek:
     probe:                 # savunmasız etki ölçümü (isteğe bağlı)
       client: h4           # saldırganla aynı anahtarlayıcıda olmalı
       target: h1
+      bandwidth_mbit: 1    # isteğe bağlı: sabit hızlı TCP ile bant genişliği ölçümü
     attacks:
       - host: h6
         type: syn-pulse    # attack_simulator alt komutu
@@ -139,6 +140,10 @@ def validate_scenario(data, source="<veri>"):
                 raise ScenarioError("%s: probe.%s eksik" % (source, key))
         if probe["client"] not in roles.HOSTS:
             raise ScenarioError("%s: probe.client bilinmeyen host" % source)
+        bw = probe.setdefault("bandwidth_mbit", 0)
+        if not isinstance(bw, (int, float)) or not 0 <= bw < roles.LINK_BW_MBIT:
+            raise ScenarioError("%s: probe.bandwidth_mbit 0 ile %d arasında olmalı"
+                                % (source, roles.LINK_BW_MBIT))
     return sc
 
 
@@ -164,6 +169,33 @@ def client_cmd(repo_dir, targets, duration, seed=None):
     if seed is not None:
         cmd += ["--seed", str(seed)]
     return cmd
+
+
+PROBE_IPERF_PORT = 5202   # 5201 meşru istemcilerin; iperf3 sunucusu tek test kabul eder
+
+
+def connect_probe_cmd(target_ip):
+    """Saniyede bir yeni TCP bağlantısı. Satır: <unix_ts> <time_connect_s> <http_code>;
+    kod 000 = bağlanamadı (süre alanı o zaman anlamsızdır)."""
+    return ["bash", "-c",
+            "while true; do printf '%s ' \"$(date +%s.%N)\"; "
+            "curl -s -o /dev/null --max-time 5 "
+            "-w '%{time_connect} %{http_code}\\n' http://" + target_ip + "/; "
+            "sleep 1; done"]
+
+
+def bandwidth_server_cmd():
+    """Alınan hızı saniyede bir Unix zaman damgasıyla yazar."""
+    return ["iperf3", "-s", "-p", str(PROBE_IPERF_PORT), "-i", "1", "-f", "k",
+            "--forceflush", "--timestamps=%s "]
+
+
+def bandwidth_client_cmd(target_ip, mbit, duration):
+    """Bağlantı koparsa yeniden kurar; küçük blok (-l) saniyelik değeri düzgün tutar."""
+    return ["bash", "-c",
+            "while true; do iperf3 -c %s -p %d -b %gM -l 1250 -t %d "
+            "--connect-timeout 3000; sleep 1; done"
+            % (target_ip, PROBE_IPERF_PORT, mbit, int(duration))]
 
 
 def attack_cmd(repo_dir, attack, log_path):

@@ -2,9 +2,11 @@
 (spec: docs/superpowers/specs/2026-12-14-h6-h7-model-egitimi-design.md, karar 7).
 
 Bölüm düzeyi: her saldırı bölümü kendi penceresinde [start, end + margin]
-ayrı bir ConfirmWindow ile değerlendirilir. Anahtar (kaynak IP, protokol),
-çünkü DROP kuralı ipv4_src + ip_proto ile eşleşir. Meşru kaynaklar tüm koşu
-boyunca izlenir; engellenenler yanlış engellemedir.
+ayrı bir ConfirmWindow ile değerlendirilir. Anahtar canlı IPS ile aynıdır:
+(kaynak IP, hedef IP, protokol). Saldırı yalnızca saldırgan -> hedef satırlarıyla
+engellenmiş sayılır; saldırganın başka hosta meşru trafiğinin tespiti sayılmaz.
+Meşru kaynaklar tüm koşu boyunca izlenir; engellenenler yanlış engellemedir.
+side_blocks: saldırgan hostların meşru (label 0) akışlarında oluşacak engeller.
 """
 
 import os
@@ -80,14 +82,16 @@ def merge_episodes(episodes, margin=LABEL_MARGIN_S):
             last["n_parts"] += 1
             continue
         merged.append({"attacker_ip": e["attacker_ip"], "attack_type": e["attack_type"],
-                       "start_ts": e["start_ts"], "end_ts": e["end_ts"], "n_parts": 1})
+                       "start_ts": e["start_ts"], "end_ts": e["end_ts"], "n_parts": 1,
+                       "target_ip": e.get("target_ip")})
     return sorted(merged, key=lambda e: e["start_ts"])
 
 
 def episode_eval(df, pred, episodes_by_run, attacker_ips, margin=LABEL_MARGIN_S,
                  whitelist=(), window_s=WINDOW_S, min_detections=MIN_DETECTIONS):
-    pos = df.loc[np.asarray(pred) == 1, ["run_id", "ts", "ipv4_src", "ip_proto"]].astype(
-        {"run_id": str, "ipv4_src": str})
+    pos = df.loc[np.asarray(pred) == 1,
+                 ["run_id", "ts", "ipv4_src", "ipv4_dst", "ip_proto"]].astype(
+        {"run_id": str, "ipv4_src": str, "ipv4_dst": str})
     pos = pos.sort_values(["run_id", "ts"], kind="mergesort")
     ep_rows, fb_rows = [], []
     skip = set(attacker_ips) | set(whitelist)
@@ -98,6 +102,8 @@ def episode_eval(df, pred, episodes_by_run, attacker_ips, margin=LABEL_MARGIN_S,
             proto = ATTACK_PROTO[e["attack_type"]]
             sel = rp[(rp["ipv4_src"] == e["attacker_ip"]) & (rp["ip_proto"] == proto)
                      & (rp["ts"] >= e["start_ts"]) & (rp["ts"] <= end + margin)]
+            if e["target_ip"]:
+                sel = sel[sel["ipv4_dst"] == e["target_ip"]]
             blocks = _first_block(sel["ts"].to_numpy(), [0] * len(sel), window_s,
                                   min_detections)
             bts = blocks.get(0)
@@ -108,16 +114,28 @@ def episode_eval(df, pred, episodes_by_run, attacker_ips, margin=LABEL_MARGIN_S,
                             "latency_s": (bts - e["start_ts"]) if bts is not None
                             else float("nan")})
         legit = rp[~rp["ipv4_src"].isin(list(skip))]
-        keys = list(zip(legit["ipv4_src"], legit["ip_proto"]))
-        for (src, proto), bts in _first_block(legit["ts"].to_numpy(), keys, window_s,
-                                              min_detections).items():
-            fb_rows.append({"run_id": run_id, "ipv4_src": src, "ip_proto": proto,
-                            "block_ts": bts})
+        keys = list(zip(legit["ipv4_src"], legit["ipv4_dst"], legit["ip_proto"]))
+        for (src, dst, proto), bts in _first_block(legit["ts"].to_numpy(), keys, window_s,
+                                                   min_detections).items():
+            fb_rows.append({"run_id": run_id, "ipv4_src": src, "ipv4_dst": dst,
+                            "ip_proto": proto, "block_ts": bts})
     eps_df = pd.DataFrame(ep_rows, columns=["run_id", "attack_type", "attacker_ip",
                                             "start_ts", "end_ts", "n_parts", "blocked",
                                             "latency_s"])
-    fb_df = pd.DataFrame(fb_rows, columns=["run_id", "ipv4_src", "ip_proto", "block_ts"])
+    fb_df = pd.DataFrame(fb_rows, columns=["run_id", "ipv4_src", "ipv4_dst", "ip_proto",
+                                           "block_ts"])
     return eps_df, fb_df
+
+
+def side_blocks(df, pred, attacker_ips, window_s=WINDOW_S, min_detections=MIN_DETECTIONS):
+    """Saldırgan hostların meşru akışlarında oluşacak (koşu, kaynak, hedef,
+    protokol) engelleri: engelleme yan etkisi, meşru kaynak engeli değildir."""
+    m = ((np.asarray(pred) == 1) & (df["label"] == 0).to_numpy()
+         & df["ipv4_src"].astype(str).isin(list(attacker_ips)).to_numpy())
+    p = df.loc[m, ["run_id", "ts", "ipv4_src", "ipv4_dst", "ip_proto"]].sort_values(
+        "ts", kind="mergesort")
+    keys = list(zip(p["run_id"], p["ipv4_src"], p["ipv4_dst"], p["ip_proto"]))
+    return sorted(_first_block(p["ts"].to_numpy(), keys, window_s, min_detections))
 
 
 def inference_ms(predict_fn, X, n=1000, repeats=20):

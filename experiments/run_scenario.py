@@ -13,12 +13,13 @@ Yaptığı: ağı kurar, flow_limit ve controller_rate_limit uygular -> kurban/s
 hizmetleri açar -> meşru istemcileri başlatır -> her saldırıyı start anında
 başlatır -> varsa probe ile (iperf3 + ping) savunmasız etkiyi kaydeder -> süre
 dolunca durdurur. Saldırı dilimleri attack_log.csv'ye yazılır (attacker host'un
-namespace'inde attack_simulator çalışır). Bu iskelet H9'da run_experiment.sh ile
-(dedektör seçimi, tekrarlar, metrik toplama) tamamlanacak.
+namespace'inde attack_simulator çalışır). Dedektör seçimi ve tekrarlar
+experiments/h9.py'dedir.
 """
 
 import argparse
 import os
+import subprocess
 import sys
 import time
 
@@ -53,7 +54,8 @@ def run(sc, net, repo_dir, attack_log_path, results_dir, duration_override=None,
     #    istemciler üretir; probe yalnızca bir meşru istemcinin deneyimini ölçer.
     #    - ping: gecikme (volumetrik etkiyi RTT sıçraması olarak gösterir)
     #    - curl connect süresi: yeni akış kurma gecikmesi (tablo şişirmenin ölçütü)
-    #    Bant genişliği/toparlanma zaman serisi H9'da (meşru iperf'ten) eklenecek.
+    #    - iperf3 (isteğe bağlı, probe.bandwidth_mbit): sabit düşük hızlı TCP
+    #      akışının sunucuda ölçülen saniyelik hızı (_bw.txt)
     os.makedirs(results_dir, exist_ok=True)
     if sc["probe"]:
         pc, pt = sc["probe"]["client"], sc["probe"]["target"]
@@ -64,21 +66,16 @@ def run(sc, net, repo_dir, attack_log_path, results_dir, duration_override=None,
         procs.append(("probe-ping", hosts[pc].popen(
             ["ping", "-D", "-i", "1", "-w", str(int(duration)), tip],
             stdout=open(base + "_ping.txt", "w"))))
-        # Her saniye yeni bir TCP bağlantısı kurup süresini ölç. Satır biçimi:
-        #   <unix_ts> <time_connect_s> <http_code>  (bağlanamazsa code=000)
-        # Not: bu dizgiye Python % biçimlemesi UYGULANMAZ (yalnızca + ile
-        # birleşir), bu yüzden tek % kullanılır. %% yazılırsa bash'e literal %%
-        # gider ve curl/printf değişkenleri yorumlamaz.
-        connect_loop = (
-            "while true; do "
-            "printf '%s ' \"$(date +%s.%N)\"; "
-            "curl -s -o /dev/null --max-time 5 "
-            "-w '%{time_connect} %{http_code}\\n' http://" + tip + "/ "
-            "|| echo 'NA 000'; "
-            "sleep 1; done")
         procs.append(("probe-connect", hosts[pc].popen(
-            ["bash", "-c", connect_loop],
+            scenario_mod.connect_probe_cmd(tip),
             stdout=open(base + "_connect.txt", "w"))))
+        if sc["probe"]["bandwidth_mbit"]:
+            procs.append(("probe-bw-server", hosts[pt].popen(
+                scenario_mod.bandwidth_server_cmd(), stdout=open(base + "_bw.txt", "w"))))
+            time.sleep(1)
+            procs.append(("probe-bw-client", hosts[pc].popen(
+                scenario_mod.bandwidth_client_cmd(tip, sc["probe"]["bandwidth_mbit"], duration),
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)))
         _log("probe başladı: %s -> %s (%s_ping.txt, _connect.txt)" % (pc, pt, base))
 
     # 3. Meşru istemciler (tüm süre boyunca).
@@ -134,7 +131,7 @@ def run(sc, net, repo_dir, attack_log_path, results_dir, duration_override=None,
         to_clean.add(sc["probe"]["client"])
     for h in to_clean:
         hosts[h].cmd("pkill -f traffic_generator; pkill -f attack_simulator; "
-                     "pkill -f 'iperf3 -s'; pkill -f http.server; pkill -f socat")
+                     "pkill -f 'iperf3 -s'; pkill -f 'iperf3 -c'; pkill -f http.server; pkill -f socat")
 
 
 def build_arg_parser():

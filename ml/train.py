@@ -163,6 +163,7 @@ def evaluate_detector(name, predict_fn, score_fn, test_df, episodes_by_run):
     row["latency_median_s"] = float(eps["latency_s"].median()) if len(eps) else float("nan")
     row["latency_max_s"] = float(eps["latency_s"].max()) if len(eps) else float("nan")
     row["false_blocks"] = len(fb)
+    row["attacker_side_blocks"] = len(evaluate.side_blocks(test_df, pred, roles.ATTACKER_IPS))
     eps.insert(0, "detector", name)
     fb.insert(0, "detector", name)
     types = dict(types, detector=name)
@@ -239,6 +240,9 @@ def main(argv=None):
     p.add_argument("--models", default=DEFAULT_MODELS)
     p.add_argument("--search-rows", type=int, default=200000)
     p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--evaluate-only", action="store_true",
+                   help="eğitme; kayıtlı eşikleri ve adayları yeniden değerlendir "
+                        "(model dosyaları ve seçim değişmez)")
     args = p.parse_args(argv)
 
     os.makedirs(os.path.join(args.out, "candidates"), exist_ok=True)
@@ -252,7 +256,10 @@ def main(argv=None):
     X_legit = preprocess.xy(train_df[train_df["label"] == 0])[0]
     thresholds = {"threshold_volume": detectors.VolumeThresholdDetector().fit(X_legit),
                   "threshold_flow": detectors.FlowThresholdDetector().fit(X_legit)}
-    detectors.save_thresholds(os.path.join(args.out, "thresholds.json"), thresholds)
+    if args.evaluate_only:
+        thresholds = detectors.load_thresholds(os.path.join(args.out, "thresholds.json"))
+    else:
+        detectors.save_thresholds(os.path.join(args.out, "thresholds.json"), thresholds)
     for name, det in thresholds.items():
         print("%s: %s" % (name, det.to_dict()))
         r, t, e, f, _, _ = evaluate_detector(name, det.predict, None, test_df, episodes)
@@ -262,14 +269,18 @@ def main(argv=None):
     ml_results = []
     for name in args.models.split(","):
         print("model: %s" % name)
-        est = search_and_fit(name, specs[name], train_df, args.search_rows, args.seed)
-        threshold = 0.5 if hasattr(est, "predict_proba") else 0.0
-        det = detectors.MLDetector(bundle=detectors.make_bundle(est, name, threshold))
+        path = os.path.join(args.out, "candidates", "%s.joblib" % name)
+        if args.evaluate_only:
+            det = detectors.MLDetector(bundle_path=path)
+        else:
+            est = search_and_fit(name, specs[name], train_df, args.search_rows, args.seed)
+            threshold = 0.5 if hasattr(est, "predict_proba") else 0.0
+            det = detectors.MLDetector(bundle=detectors.make_bundle(est, name, threshold))
         r, t, e, f, pred, score = evaluate_detector(name, det.predict, det.score,
                                                     test_df, episodes)
-        det.bundle["metrics"] = dict(r, per_type=t)
-        path = os.path.join(args.out, "candidates", "%s.joblib" % name)
-        joblib.dump(det.bundle, path)
+        if not args.evaluate_only:
+            det.bundle["metrics"] = dict(r, per_type=t)
+            joblib.dump(det.bundle, path)
         r["model_kb"] = os.path.getsize(path) / 1024.0
         print("  F1 %.3f, macro_type_f1 %.3f (zor koşular %.3f), 1000 satır %.2f ms"
               % (r["f1"], r["macro_type_f1"], r["hard_macro_type_f1"], r["inference_ms"]))
@@ -281,6 +292,12 @@ def main(argv=None):
                            "inference_ms": r["inference_ms"]})
 
     selected = select_model(ml_results) if ml_results else None
+    if args.evaluate_only and selected:
+        kept = joblib.load(os.path.join(args.out, "model.joblib"))["name"]
+        if kept != selected:
+            print("UYARI: bu değerlendirmede %s seçilirdi; kayıtlı seçim %s korunuyor"
+                  % (selected, kept))
+        selected = kept
     comp = pd.DataFrame(rows)
     comp["selected"] = comp["detector"] == selected
     comp.to_csv(os.path.join(args.results, "model_comparison.csv"), index=False)
@@ -293,8 +310,9 @@ def main(argv=None):
     summary.reset_index().to_csv(os.path.join(args.results, "episode_summary.csv"), index=False)
     pd.concat(fb_all).to_csv(os.path.join(args.results, "false_blocks.csv"), index=False)
     if selected:
-        shutil.copyfile(os.path.join(args.out, "candidates", "%s.joblib" % selected),
-                        os.path.join(args.out, "model.joblib"))
+        if not args.evaluate_only:
+            shutil.copyfile(os.path.join(args.out, "candidates", "%s.joblib" % selected),
+                            os.path.join(args.out, "model.joblib"))
         _plots(args.results, y_test, preds, scores, selected)
         best = [r for r in ml_results if r["name"] == selected][0]
         note = "" if best["false_blocks"] == 0 else \

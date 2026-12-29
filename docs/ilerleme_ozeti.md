@@ -13,7 +13,7 @@
 - Sistem uçtan uca çalışıyor: Mininet ağı → saldırı ve meşru trafik → Ryu kontrolcüsünde 3 saniyelik istatistik toplama → öznitelik çıkarımı → XGBoost modeli → yalnızca saldırgan akışa DROP kuralı.
 - 10 haftalık plandaki 2.–8. haftaların işleri bitti. Kalanlar: tekrarlı uçtan uca deneyler ve grafikler (9. hafta), rapor ve final sunumu (10. hafta), literatür notları.
 - 44 koşudan (her biri 12 dakika, toplam ~9 saat) yaklaşık 2,8 milyon satırlık kendi veri setimizi topladık.
-- Ayrılmış 16 test koşusunda (45 saldırı bölümü) seçilen model (XGBoost) 45 saldırının 45'ini engelledi; en uzun gecikme 8,4 s, hiç meşru kaynak engellenmedi. Aynı testte hacim eşiği 45 saldırıdan yalnızca 5'ini yakaladı. Bu, ilk sunumdaki "eşik susar" iddiasının ölçülmüş karşılığı.
+- Ayrılmış 16 test koşusunda (45 saldırı bölümü) seçilen model (XGBoost) 45 saldırının 45'ini engelledi; en uzun gecikme 8,4 s, hiç meşru kaynak engellenmedi. Aynı testte hacim eşiği 45 saldırıdan yalnızca 3'ünü (hepsi volumetrik) yakaladı. Bu, ilk sunumdaki "eşik susar" iddiasının ölçülmüş karşılığı.
 - Canlı kontrolcüde dört düşük oranlı saldırının her biri 4,9–5,6 s içinde engellendi (her senaryo 1 tekrar; tekrarlı ölçüm 9. haftada yapılacak).
 
 ---
@@ -32,7 +32,7 @@
 | H9 | Tüm senaryo × dedektör kombinasyonları 5'er tekrar, grafikler | Sırada |
 | H10 | IEEE raporu, final sunumu, demo videosu | Sırada |
 
-Kod GitHub'da; her modül ayrı dalda geliştirilip Pull Request ile `main`'e birleştirildi. 221 birim testi var ve geçiyor.
+Kod GitHub'da; her modül ayrı dalda geliştirilip Pull Request ile `main`'e birleştirildi. 254 birim testi var ve geçiyor.
 
 ---
 
@@ -121,7 +121,7 @@ Saldırganları kurbandan farklı anahtarlayıcılara ve meşru istemcilerle ayn
 
 **Eşik dedektörleri (karşılaştırma için).** İki eşik dedektörü yazdık; eşikleri meşru eğitim trafiğinin %99,9'luk yüzdeliğinden aldık:
 
-- Hacim eşiği: anahtarlayıcının toplam hızı (334 paket/s veya ~654 kbit/s)
+- Hacim eşiği: tek bir akışın hızı (334 paket/s veya 654.480 bayt/s, yaklaşık 5,2 Mbit/s)
 - Akış eşiği: kaynağın akış sayısı (482) veya yeni akış hızı (~50/s)
 
 **Modeller.** Random Forest ve XGBoost ana adaylar; Decision Tree, Logistic Regression, KNN, Gaussian Naive Bayes ve doğrusal SVM karşılaştırma için. LSTM'yi bilerek almadık: kontrolcü her 3 saniyede yüzlerce akışı milisaniyeler içinde sınıflandırmalı.
@@ -135,23 +135,25 @@ Saldırganları kurbandan farklı anahtarlayıcılara ve meşru istemcilerle ayn
 
 Bu izler test koşularında da olduğu için test sonucu onları yakalayamıyordu. Düzeltme: saldırgan hostlar saldırı sırasında ikinci sunucuya meşru trafik de üretiyor ve ICMP saldırısı ping ile aynı boyutta. Bu "zor" koşullarla (`-al` koşuları) 13 ek koşu topladık. İlk modeller bu koşullarda yavaş UDP ve ICMP'yi hiç yakalayamadı. Tüm veriyle yeniden eğitince zor koşullardaki ICMP F1'i 0,17'den 0,91'e çıktı.
 
-**Model seçim kuralı.** F1'i yalnızca satır düzeyinde ölçmek yanıltıcı oldu: karar ağacı F1 ölçütünü geçti ama testte 15 meşru kaynağı (çoğu ping) engelledi. Projenin iddiası "yalnızca zararlı akış engellenir" olduğu için seçim kuralını şöyle koyduk: saldırı türü bazında F1 ortalaması hem tüm testte hem zor koşularda ≥ 0,75 olan **ve testte hiç meşru kaynak engellemeyen** modellerin en hızlısı.
+**Model seçim kuralı.** F1'i yalnızca satır düzeyinde ölçmek yanıltıcı oldu: karar ağacı F1 ölçütünü geçti ama testte 24 meşru (kaynak, hedef, protokol) akışını engelledi. Projenin iddiası "yalnızca zararlı akış engellenir" olduğu için seçim kuralını şöyle koyduk: saldırı türü bazında F1 ortalaması hem tüm testte hem zor koşularda ≥ 0,75 olan **ve testte hiç meşru kaynak engellemeyen** modellerin en hızlısı.
 
 **Sonuçlar (16 test koşusu, 45 saldırı bölümü, tek bölme).**
 
 | Dedektör | Satır F1 | Tür bazlı F1 ort. | Zor koşularda | Engellenen saldırı | En uzun gecikme | Yanlış engel | 1000 satır tahmin |
 |---|---|---|---|---|---|---|---|
-| **XGBoost (seçilen)** | 0,999 | 0,947 | 0,953 | 45/45 | 8,4 s | 0 | 3,6 ms |
-| Random Forest | 0,999 | 0,958 | 0,957 | 45/45 | 8,4 s | 0 | 5,1 ms |
-| Decision Tree | 0,998 | 0,809 | 0,855 | 45/45 | 10,5 s | 15 | 0,6 ms |
-| KNN | 0,999 | 0,759 | 0,749 | 45/45 | 6,0 s | 0 | 49,5 ms |
-| Logistic Regression | 0,961 | 0,383 | 0,462 | 45/45 | 14,6 s | 238 | 1,0 ms |
+| **XGBoost (seçilen)** | 0,999 | 0,947 | 0,953 | 45/45 | 8,4 s | 0 | 3,1 ms |
+| Random Forest | 0,999 | 0,958 | 0,957 | 45/45 | 8,4 s | 0 | 4,3 ms |
+| Decision Tree | 0,998 | 0,809 | 0,855 | 45/45 | 10,5 s | 24 | 0,5 ms |
+| KNN | 0,999 | 0,759 | 0,749 | 45/45 | 6,0 s | 0 | 42,0 ms |
+| Logistic Regression | 0,961 | 0,383 | 0,462 | 45/45 | 20,6 s | 454 | 0,9 ms |
 | Akış eşiği | 0,688 | 0,159 | 0,189 | 11/45 | 19,7 s | 0 | < 0,01 ms |
-| Hacim eşiği | 0,000 | 0,030 | 0,000 | 5/45 | 128 s | 101 | < 0,01 ms |
+| Hacim eşiği | 0,000 | 0,030 | 0,000 | 3/45 | 5,5 s | 126 | < 0,01 ms |
+
+Yanlış engel sayısı canlı sistemle aynı birimdedir: meşru bir hosttan çıkan (kaynak, hedef, protokol) üçlüsü. Saldırgan hostun kendi meşru akışlarına konan engeller buna girmez; XGBoost'ta bu yan etki 1'dir (`table-flood test-al`: h9'un h2'ye TCP akışı). İlk değerlendirme hedef IP'ye bakmıyordu; bu yüzden hacim eşiği 5/45 görünüyordu, ek iki "engel" saldırganın h2'ye meşru trafiğinden geliyordu.
 
 Saldırı türüne göre bakınca eşiklerin davranışı beklediğimiz gibi:
 
-- Hacim eşiği volumetrik saldırıların 3'ünü de yakaladı; SYN darbesi ve ICMP'yi hiç, yavaş UDP ve tablo şişirmeyi 11'de 1 yakaladı.
+- Hacim eşiği volumetrik saldırıların 3'ünü de yakaladı; düşük oranlı saldırıların hiçbirini yakalamadı.
 - Akış eşiği yalnızca tablo şişirmeyi yakaladı (11/11), çünkü o saldırı çok akış açıyor. Diğerlerinde sustu.
 - XGBoost dört düşük oranlı türün hepsinde 0,96 ve üzeri F1 aldı (SYN darbesi 0,997, tablo şişirme 1,000, yavaş UDP 0,963, ICMP 0,960).
 
@@ -212,7 +214,7 @@ Her koşuda canlı hesaplanan öznitelikler çevrimdışı yeniden üretimle bir
 ## 12. Hocanın sorabileceği sorular ve kısa yanıtlar
 
 **F1 0,999 çok yüksek değil mi, sızıntı olabilir mi?**
-Rastgele satır bölmedik; ayrım koşu bazlı ve test saldırı parametreleri eğitimde hiç yok. Yine de satır F1'i tablo şişirme satırlarının baskınlığıyla şişiyor. Bu yüzden her türe eşit ağırlık veren tür bazlı F1'e (0,947) bakıyoruz. Ayrıca bulduğumuz emülasyon izlerini (az akışlı saldırgan, farklı ICMP boyu) ek koşularla kırdık ve modeli ayrıca bu zor koşullarda ölçtük.
+Rastgele satır bölmedik; ayrım koşu bazlı ve düşük oranlı saldırıların test parametreleri eğitimde yok (istisna: karışık ve volumetrik test koşuları, 45 bölümün 9'u, eğitim parametrelerini kullanır). Model test sonucuna bakılarak seçildiği için çevrimdışı skor biraz iyimser olabilir; yeni tohumlu 9. hafta koşuları daha bağımsız kanıt olacak. Yine de satır F1'i tablo şişirme satırlarının baskınlığıyla şişiyor. Bu yüzden her türe eşit ağırlık veren tür bazlı F1'e (0,947) bakıyoruz. Ayrıca bulduğumuz emülasyon izlerini (az akışlı saldırgan, farklı ICMP boyu) ek koşularla kırdık ve modeli ayrıca bu zor koşullarda ölçtük.
 
 **Tablo dolunca neden kontrol kanalını da sınırladınız?**
 Sınır olmadan kuralı yazılamayan meşru paketleri kontrolcü kendisi iletiyordu ve saldırı etkisiz görünüyordu. Gerçek anahtarlayıcıda kontrolcüye giden yol anahtarlayıcı işlemcisiyle sınırlı; bunu 100 paket/s sınırıyla emüle ettik ve raporda böyle belirteceğiz.
@@ -224,7 +226,7 @@ Amaçları hacim eşiğinin altında kalarak hizmeti yavaşça meşgul etmek vey
 Ana kapsamda saldırganlar gerçek IP kullanıyor. IP tabanlı engel sahte IP'de işe yaramaz; bunu raporda sınır olarak yazacağız. Zaman kalırsa port–IP eşleşmesine dayanan bir kaynak IP denetimi (source guard) ekleyebiliriz.
 
 **Neden derin öğrenme değil?**
-Kontrolcü her 3 saniyede yüzlerce akışı sınıflandırıyor ve Ryu tek iş parçacıklı bir olay döngüsüyle çalışıyor; tahmin uzun sürerse tüm OpenFlow mesajları bekler. XGBoost 1000 satırı 3,6 ms'de sınıflandırıyor ve hedef F1'i fazlasıyla geçiyor.
+Kontrolcü her 3 saniyede yüzlerce akışı sınıflandırıyor ve Ryu tek iş parçacıklı bir olay döngüsüyle çalışıyor; tahmin uzun sürerse tüm OpenFlow mesajları bekler. XGBoost 1000 satırı 3,1 ms'de sınıflandırıyor ve hedef F1'i fazlasıyla geçiyor.
 
 **Neden InSDN ile eğitmediniz?**
 InSDN, CICFlowMeter ile paket yakalamadan çıkarılmış ~80 öznitelik içeriyor; bunlar OpenFlow sayaçlarıyla birebir eşleşmiyor ve veri setinde düşük oranlı saldırı sınıfı yok. Kontrolcüdeki modeli kendi verimizle eğittik; InSDN'i 9 ortak öznitelikle karşılaştırma için kullandık: InSDN ile eğitilen model bizim saldırılarımızı neredeyse hiç yakalayamadı (F1 ≈ 0). Bunun bir kısmı ölçüm farkından, bir kısmı InSDN'de tablo şişirme ve düşük oranlı ICMP gibi türlerin olmamasından gelebilir; ikisini kesin ayıramıyoruz.

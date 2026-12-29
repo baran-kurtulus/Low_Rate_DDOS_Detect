@@ -11,6 +11,8 @@ Ortam değişkenleri (stats_collector'ınkilere ek olarak):
     LOWRATE_CONFIRM_MIN     pencerede gereken tespit (2)
     LOWRATE_DROP_TIMEOUT    DROP hard_timeout, s (60)
     LOWRATE_RENEW_WINDOW    DROP sayacı bu kadar s içinde arttıysa yenile (10)
+    LOWRATE_BLOCK_MODE      flow (varsayılan) | port. port yalnızca H9 karşılaştırma
+                            deneyi içindir: saldırganın portundan giren her şey düşer.
 
 Spec: docs/superpowers/specs/2026-12-14-h8-ips-kontrolcu-design.md. Telemetri ve
 öznitelikler stats_collector ile aynıdır; karar mantığı ips_core'dadır. Poll
@@ -37,12 +39,14 @@ from ryu.ofproto import ofproto_v1_3  # noqa: E402
 
 import raw_schema as rs  # noqa: E402
 import roles  # noqa: E402
-from base_switch import PRIORITY_DROP, delete_source_mod, drop_mod  # noqa: E402
+from base_switch import (PRIORITY_DROP, delete_host_mod, delete_source_mod,  # noqa: E402
+                         drop_mod, drop_port_mod)
 from detectors import MLDetector, load_thresholds  # noqa: E402
 from ips_core import Block, IPSCore  # noqa: E402
-from stats_collector import StatsCollector  # noqa: E402
+from stats_collector import POLL_PERIOD, StatsCollector  # noqa: E402
 
 DETECTORS = ("ml", "threshold_volume", "threshold_flow", "none")
+BLOCK_MODES = ("flow", "port")
 REMOVED_BATCH_S = 0.5
 
 
@@ -51,8 +55,12 @@ def load_config(environ):
     if det not in DETECTORS:
         raise ValueError("bilinmeyen dedektör %r; seçenekler: %s"
                          % (det, ", ".join(DETECTORS)))
+    mode = environ.get("LOWRATE_BLOCK_MODE", "flow")
+    if mode not in BLOCK_MODES:
+        raise ValueError("bilinmeyen engelleme modu %r; seçenekler: %s"
+                         % (mode, ", ".join(BLOCK_MODES)))
     models = os.path.join(REPO_DIR, "ml", "models")
-    return {"detector": det,
+    return {"detector": det, "block_mode": mode,
             "model": environ.get("LOWRATE_MODEL", os.path.join(models, "model.joblib")),
             "thresholds": environ.get("LOWRATE_THRESHOLDS",
                                       os.path.join(models, "thresholds.json")),
@@ -76,7 +84,7 @@ def write_ips_config(out_dir, cfg):
     dosyayı görünce silme nedenli FlowRemoved'ları öznitelikten çıkarır."""
     os.makedirs(out_dir, exist_ok=True)
     with open(os.path.join(out_dir, rs.IPS_CONFIG), "w") as fh:
-        json.dump(dict(cfg, ignore_deleted=True), fh, indent=1, sort_keys=True)
+        json.dump(dict(cfg, ignore_deleted=True, poll_period=POLL_PERIOD), fh, indent=1, sort_keys=True)
 
 
 class SDNIPSController(StatsCollector):
@@ -92,6 +100,9 @@ class SDNIPSController(StatsCollector):
                            self.cfg["renew_window_s"])
         self._removed_buf = []
         self._drop_xids = {}     # (dpid, xid) -> (src, dst, proto)
+        self._rejected = set()   # DROP'u reddedilen anahtarlar; sonraki tick'te yeniden denenir
+        self._port_keys = {}     # port modu: (dpid, in_port) -> engeli başlatan anahtar
+        self._infer = [0.0, 0]   # döngü başına toplam tahmin süresi (ms), satır
         name = getattr(self.detector, "bundle", {}).get("name", "") if self.detector else ""
         self.logger.info("sdn_ips_controller: dedektör=%s %s yapılandırma=%s",
                          self.cfg["detector"], name, self.cfg)
@@ -103,11 +114,27 @@ class SDNIPSController(StatsCollector):
         now = time.time()
         for f in flows:
             if f["priority"] == PRIORITY_DROP:
-                self.ips.on_drop_stats(now, f["ipv4_src"], f["ipv4_dst"], f["ip_proto"],
-                                       f["packet_count"], dpid=dpid)
+                key = self._drop_key(dpid, f)
+                if key is not None:
+                    self.ips.on_drop_stats(now, key[0], key[1], key[2], f["packet_count"],
+                                           dpid=dpid)
         if self.detector is not None:
-            for b in self.ips.on_rows(rows):
-                self._apply_block(b)
+            self._classify(rows)
+
+    def _classify(self, rows):
+        t0 = time.perf_counter()
+        blocks = self.ips.on_rows(rows)
+        self._infer[0] += (time.perf_counter() - t0) * 1000.0
+        self._infer[1] += len(rows)
+        for b in blocks:
+            self._apply_block(b)
+
+    def _take_infer_stats(self):
+        inf = getattr(self, "_infer", None)   # ilk tick __init__ bitmeden gelebilir
+        if inf is None or self.detector is None:
+            return None, None
+        self._infer = [0.0, 0]
+        return round(inf[0], 3), inf[1]
 
     def _on_removed_row(self, row, flow, reason):
         if self.detector is not None:
@@ -125,22 +152,63 @@ class SDNIPSController(StatsCollector):
         if not self._removed_buf:
             return
         rows, self._removed_buf = self._removed_buf, []
-        for b in self.ips.on_rows(rows):
-            self._apply_block(b)
+        self._classify(rows)
 
     # ---------------------------------------------------------- engelleme
-    def _apply_block(self, block, renew=False):
-        key = (block.src, block.dst, block.proto)
-        loc = self.ip_to_location.get(block.src)
+    def _drop_key(self, dpid, flow):
+        """DROP kuralının engel anahtarı; port kuralında eşleme alanları boştur."""
+        if flow["ipv4_src"] is None:
+            return self._port_keys.get((dpid, flow.get("in_port")))
+        return flow["ipv4_src"], flow["ipv4_dst"], flow["ip_proto"]
+
+    def _install_port_drop(self, key, loc, edge):
+        self._forget_xids(key)
+        for dp in list(self.datapaths.values()):
+            dp.send_msg(delete_host_mod(dp, key[0]))
+        mod = drop_port_mod(edge, loc[1], self.cfg["drop_timeout"])
+        self._drop_xids[(edge.id, edge.set_xid(mod))] = key
+        edge.send_msg(mod)
+        self._port_keys[(edge.id, loc[1])] = key
+        return edge
+
+    def _port_already_blocked(self, src):
+        loc = self.ip_to_location.get(src)
+        return loc is not None and tuple(loc) in self._port_keys
+
+    def _install_drop(self, key):
+        """Önce sil, sonra DROP yaz. Kenar datapath'i döner (konum yoksa None)."""
+        src, dst, proto = key
+        loc = self.ip_to_location.get(src)
+        if self.cfg["block_mode"] == "port" and loc and loc[0] in self.datapaths:
+            return self._install_port_drop(key, loc, self.datapaths[loc[0]])
         dps = list(self.datapaths.values())
         self._forget_xids(key)
         for dp in dps:
-            dp.send_msg(delete_source_mod(dp, block.src, block.dst, block.proto))
+            dp.send_msg(delete_source_mod(dp, src, dst, proto))
         edge = self.datapaths.get(loc[0]) if loc else None
         for dp in ([edge] if edge is not None else dps):
-            mod = drop_mod(dp, block.src, block.dst, block.proto, self.cfg["drop_timeout"])
+            mod = drop_mod(dp, src, dst, proto, self.cfg["drop_timeout"])
             self._drop_xids[(dp.id, dp.set_xid(mod))] = key
             dp.send_msg(mod)
+        return edge
+
+    def _retry_rejected(self):
+        """Tablo doluyken reddedilen DROP'lar: engel açık kaldıkça her sorgu
+        döngüsünde yeniden denenir; aksi hâlde kural hiç yazılmadan engelli sayılır."""
+        keys, self._rejected = self._rejected, set()
+        for key in keys:
+            if key in self.blocked_sources:
+                edge = self._install_drop(key)
+                self.ips.log(time.time(), "drop_retry", key[0], key[1], key[2],
+                             edge.id if edge is not None else None)
+
+    def _apply_block(self, block, renew=False):
+        key = (block.src, block.dst, block.proto)
+        if self.cfg["block_mode"] == "port" and not renew \
+                and self._port_already_blocked(block.src):
+            self.ips.confirm.unblock(key)   # port zaten kapalı; ayrı engel açılmaz
+            return
+        edge = self._install_drop(key)
         self.blocked_sources.add(key)
         self.ips.mark_blocked(block, edge.id if edge is not None else None, renew=renew,
                               detail=None if edge is not None else "location_unknown")
@@ -159,7 +227,10 @@ class SDNIPSController(StatsCollector):
         if msg is not None and msg.reason == ofproto_v1_3.OFPRR_DELETE:
             return
         now = time.time()
-        key = (flow["ipv4_src"], flow["ipv4_dst"], flow["ip_proto"])
+        key = self._drop_key(dpid, flow)
+        if key is None:
+            return
+        self._port_keys.pop((dpid, flow.get("in_port")), None)
         decision = self.ips.on_drop_removed(now, key[0], key[1], key[2],
                                             flow["packet_count"], dpid=dpid)
         if decision == "renew":
@@ -174,6 +245,7 @@ class SDNIPSController(StatsCollector):
         super(SDNIPSController, self)._tick()
         ips = getattr(self, "ips", None)   # ilk tick __init__ bitmeden gelebilir
         if ips is not None:
+            self._retry_rejected()
             ips.flush(self.core.out_dir)
 
     @set_ev_cls(ofp_event.EventOFPErrorMsg, MAIN_DISPATCHER)
@@ -185,6 +257,7 @@ class SDNIPSController(StatsCollector):
             ofp = dp.ofproto
             key = self._drop_xids.get((dp.id, msg.xid))
             if key is not None:
+                self._rejected.add(key)
                 self.ips.log(time.time(), "drop_rejected", key[0], key[1], key[2], dp.id,
                              detail="type=%s code=%s" % (msg.type, msg.code))
             elif (msg.type == ofp.OFPET_FLOW_MOD_FAILED

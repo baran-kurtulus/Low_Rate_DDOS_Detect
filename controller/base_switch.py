@@ -59,6 +59,26 @@ def drop_mod(dp, src, dst, proto, hard_timeout):
                              flags=ofp.OFPFF_SEND_FLOW_REM)
 
 
+def delete_host_mod(dp, src):
+    """Kaynağın bütün IPv4 kurallarını siler (yalnızca port modu karşılaştırması)."""
+    ofp, parser = dp.ofproto, dp.ofproto_parser
+    return parser.OFPFlowMod(datapath=dp, command=ofp.OFPFC_DELETE,
+                             table_id=ofp.OFPTT_ALL, out_port=ofp.OFPP_ANY,
+                             out_group=ofp.OFPG_ANY,
+                             match=parser.OFPMatch(eth_type=ether_types.ETH_TYPE_IP,
+                                                   ipv4_src=src))
+
+
+def drop_port_mod(dp, in_port, hard_timeout):
+    """Port kapatma karşılaştırması: porttan giren her şeyi (ARP dahil) düşürür.
+    OFPPortMod yerine süreli kural: iki modun engel süresi ve yenilemesi aynı kalır."""
+    ofp, parser = dp.ofproto, dp.ofproto_parser
+    return parser.OFPFlowMod(datapath=dp, priority=PRIORITY_DROP,
+                             match=parser.OFPMatch(in_port=in_port), instructions=[],
+                             idle_timeout=0, hard_timeout=hard_timeout,
+                             flags=ofp.OFPFF_SEND_FLOW_REM)
+
+
 class BaseSwitch(app_manager.RyuApp):
     OFP_VERSIONS = [ofproto_v1_3.OFP_VERSION]
 
