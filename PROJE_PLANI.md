@@ -38,7 +38,7 @@ Belgelerde açık kalan veya uygulamada sorun çıkaracak noktalar için verilen
 | 8 | Engelleme onayı | Bir kaynak, **son 30 s içinde en az 2 tespit** alınca engellenir | "Art arda k pencere" kuralı, arası 5–10 s sessiz geçen SYN darbelerini kaçırır. Bütçe: sorgu ≤ 3 s + ikinci tespit 3 s + işlem < 1 s ≈ 7 s < 10 s. |
 | 9 | IP sahteciliği | Ana kapsamda **yok**: saldırganlar gerçek IP'lerini kullanır, tablo şişirmede kaynak IP sabit, hedef port değişir. İsteğe bağlı ek: IP source guard | `ipv4_src` ile engelleme sahte IP'de işe yaramaz. Source guard: kontrolcünün öğrendiği IP–port eşleşmesine uymayan paketler `in_port + eth_src` ile engellenir. Raporda sınır veya ek katkı olarak yazılır. |
 | 10 | InSDN | Kontrolcüdeki model **kendi verimizle** eğitilir. InSDN, ortak özniteliklerle InSDN → InSDN deneyinde (zorunlu) ve InSDN → kendi verimiz genelleme deneyinde (zaman kalırsa) kullanılır | InSDN CICFlowMeter öznitelikleri içerir (~80), OpenFlow sayaçlarıyla birebir eşleşmez ve "düşük oranlı" sınıfı yoktur. Genelleme sonucunun düşük çıkması, ortama özgü veri toplamanın gerekçesi olarak tartışılır. |
-| 11 | Baseline | İki eşik dedektörü: **hacim eşiği** (anahtarlayıcı toplam BPS/PPS > meşru trafiğin 99. yüzdeliği) ve **akış eşiği** (akış PPS > meşru akışların 99. yüzdeliği). Ek kontrol senaryosu: **yüksek hızlı UDP saldırısı** | Volumetrik saldırıda eşik de ML de başarılı olmalı; düşük oranlı senaryolarda eşiğin sustuğu, ML'in yakaladığı gösterilir. Sunumdaki "eşik neden susar" iddiasının kanıtı budur. |
+| 11 | Baseline | İki eşik dedektörü: **hacim eşiği** (akışın PPS'i veya bayt/s'i) ve **akış eşiği** (kaynağın akış sayısı veya yeni akış hızı); eşikler meşru eğitim satırlarının 99,9. yüzdeliği. (İlk tasarım anahtarlayıcı toplamı ve 99. yüzdelikti; uygulanan tanım budur, `controller/detectors.py`.) Ek kontrol senaryosu: **yüksek hızlı UDP saldırısı** | Volumetrik saldırıda eşik de ML de başarılı olmalı; düşük oranlı senaryolarda eşiğin sustuğu, ML'in yakaladığı gösterilir. Sunumdaki "eşik neden susar" iddiasının kanıtı budur. |
 | 12 | Modeller | Ana adaylar **Random Forest, XGBoost**. Karşılaştırma: Decision Tree, Logistic Regression, KNN, Gaussian NB, Linear SVM. İsteğe bağlı: PyTorch MLP. LSTM yok | Kontrolcüde her 3 s'de yüzlerce akış milisaniyeler içinde sınıflandırılmalı. LSTM 10 haftaya sığmaz ve kısa zaman serileri için fazla. Sonraki sunumdaki model bölümü bu gerekçeyle hazırlanır. |
 | 13 | Topoloji ve host rolleri | Ağaç, derinlik 2, dallanma 3 (s1 çekirdek; s2, s3, s4 kenar), tüm bağlantılar 10 Mbit/s, 5 ms. **s2 (sunucu tarafı):** h1 kurban (HTTP, iperf3, UDP/53), h2 ikinci sunucu, h3 meşru istemci; s2'de saldırgan yok. **s3:** h4, h5 meşru, h6 saldırgan. **s4:** h7, h8 meşru, h9 saldırgan. Toplam 2 saldırgan, 5 meşru istemci, 2 sunucu | Saldırgan kurbanla aynı anahtarlayıcıda olursa trafiği çekirdeğe uğramaz; saldırganların yolu, tablo şişirmenin etkilediği tablolar ve tespit süreleri birbirinden farklılaşır, sonuçlar karşılaştırılamaz. Bu yerleşimde her saldırı kenar → s1 → s2 yolunu izler. Her saldırgan meşru istemcilerle aynı uplink'i paylaştığı için kenarda yazılan DROP kuralının meşru trafiği kurtardığı (başarı ölçütü 3) doğrudan görülür. İkinci sunucu, meşru trafiğin tek hedefe gitmesinden doğacak yapay örüntüyü azaltır. Topoloji, 2 vCPU'luk sanal makinede kontrolcü CPU ölçümlerini bozmamak için büyütülmez. |
 | 14 | Çoklu anahtarlayıcı kaydı | Kurallar yol üzerindeki her anahtarlayıcıya yazıldığından bir akış istatistikte 2–3 kez görünür. **Model girdisi ve tespit için yalnızca kaynağın bağlı olduğu kenar anahtarlayıcıdaki kayıt** kullanılır; diğer anahtarlayıcıların kayıtları telemetri (tablo doluluğu, PacketIn) için tutulur | Aksi hâlde veri setinde neredeyse aynı satırlar çoğalır ve bir saldırgan tek periyotta birden çok tespit alarak "30 s içinde 2 tespit" onay kuralını tek okumayla geçer. |
@@ -91,7 +91,7 @@ Low_Rate_DDOS_Detect/
 │   ├── raw/                 # ham CSV logları (gitignore, örnek bir parça hariç)
 │   └── processed/
 ├── experiments/
-│   ├── run_experiment.sh    # uçtan uca senaryo koşucusu
+│   ├── h9.py                # senaryo × dedektör × tekrar koşucusu
 │   └── results/             # grafikler, metrik tabloları
 └── tests/
 ```
@@ -244,9 +244,11 @@ Ayrıntılı kurulum: [docs/ortam_kurulumu.md](docs/ortam_kurulumu.md).
 6. Kontrolcüye girecek modeli seçin: F1 ≥ %75 olan en hızlı model.
 7. `joblib.dump` ile modeli, ölçekleyiciyi ve öznitelik sırasını tek bir dosyaya kaydedin. Eğitim, kontrolcüyle aynı `.venv` ortamında yapılır (karar 1).
 
-**Çıktı:** `ml/train.py`, `ml/models/model.pkl`, karşılaştırma tablosu, confusion matrix ve ROC grafikleri.
+**Çıktı:** `ml/train.py`, `ml/models/model.joblib`, karşılaştırma tablosu, confusion matrix ve ROC grafikleri.
 
-**Uygulama notu (H6–H7):** Tasarım `docs/superpowers/specs/2026-12-14-h6-h7-model-egitimi-design.md`, plan `docs/superpowers/plans/2026-12-14-h6-h7-model-egitimi.md`. Ön işleme `ml/preprocess.py` (label=−1 ve attack_side_effect satırları atılır; train'de table_flood/syn_pulse koşu başına %20'ye indirilir; her saldırı türü eşit toplam ağırlık alır), dedektörler ve kaynak bazlı onay penceresi `controller/detectors.py` (eşikler meşru train satırlarının p99,9'u), değerlendirme `ml/evaluate.py` (satır, saldırı türü ve bölüm düzeyi), eğitim `ml/train.py`, EDA `ml/notebooks/01_eda.ipynb` (`make_eda.py` üretir). Seçim ölçütü tür bazlı F1 ortalaması (`macro_type_f1`) hem tüm testte hem zor (`-al`) test koşularında ≥ %75 olan ve test kümesinde hiç meşru kaynak engellemeyen en hızlı model. Sonuçlar `experiments/results/ml/`. InSDN deneyi yapıldı (`ml/insdn_experiment.py`, denetimler `ml/insdn_checks.py`); sonuçlar ve sınırlar `docs/insdn_deneyi.md`. Adım 6.3'teki inceleme notebook yerine bu belgede ve denetim betiğindedir. Ek toplama (9 `-al` koşusu): saldırgan hostlar saldırırken h2'ye meşru trafik de üretir, ICMP saldırısı ping boyutundadır (98 bayt); etiketleme saldırı satırı için hedefin kurban olmasını da ister. İlk modeller bu koşularda yavaş UDP ve ICMP'yi hiç yakalayamadı (emülasyon izine bağımlılık); tüm 40 koşuyla yeniden eğitildi. İkinci ek toplama: yavaş UDP ve ICMP için 4 `-al` eğitim koşusu daha (toplam 44). Seçilen model XGBoost: 45/45 saldırı engellendi, en uzun gecikme 8,4 s, yanlış engelleme 0.
+**Uygulama notu (H6–H7):** Tasarım `docs/superpowers/specs/2026-12-14-h6-h7-model-egitimi-design.md`, plan `docs/superpowers/plans/2026-12-14-h6-h7-model-egitimi.md`. Ön işleme `ml/preprocess.py` (label=−1 ve attack_side_effect satırları atılır; train'de table_flood/syn_pulse koşu başına %20'ye indirilir; her saldırı türü eşit toplam ağırlık alır), dedektörler ve kaynak bazlı onay penceresi `controller/detectors.py` (eşikler meşru train satırlarının p99,9'u), değerlendirme `ml/evaluate.py` (satır, saldırı türü ve bölüm düzeyi), eğitim `ml/train.py`, EDA `ml/notebooks/01_eda.ipynb` (`make_eda.py` üretir). Seçim ölçütü tür bazlı F1 ortalaması (`macro_type_f1`) hem tüm testte hem zor (`-al`) test koşularında ≥ %75 olan ve test kümesinde hiç meşru kaynak engellemeyen en hızlı model. Sonuçlar `experiments/results/ml/`. InSDN deneyi yapıldı (`ml/insdn_experiment.py`, denetimler `ml/insdn_checks.py`); sonuçlar ve sınırlar `docs/insdn_deneyi.md`. Adım 6.3'teki inceleme notebook yerine bu belgede ve denetim betiğindedir. Ek toplama (9 `-al` koşusu): saldırgan hostlar saldırırken h2'ye meşru trafik de üretir, ICMP saldırısı ping boyutundadır (98 bayt); etiketleme saldırı satırı için hedefin kurban olmasını da ister. İlk modeller bu koşularda yavaş UDP ve ICMP'yi hiç yakalayamadı (emülasyon izine bağımlılık); tüm 40 koşuyla yeniden eğitildi. İkinci ek toplama: yavaş UDP ve ICMP için 4 `-al` eğitim koşusu daha (toplam 44). Seçilen model XGBoost: 45/45 saldırı engellendi, en uzun gecikme 8,4 s, yanlış engelleme 0. Değerlendirme 29 Aralık 2026'da hedef IP'li anahtara geçirildi (canlı IPS ile aynı); XGBoost sonucu değişmedi, hacim eşiği 5/45 yerine 3/45 oldu.
+
+**Model v2 (30 Aralık 2026, dondurulan sürüm):** v1 (yukarıdaki XGBoost) sürekli UDP, sık ping ve sessiz istemci gibi meşru davranışları saldırı saydığı için 8 çeşitlendirilmiş koşu eklendi (`experiments/diverse_plan.py`; toplam 52 koşu: 34 eğitim, 18 test). Seçim kuralına önce 10 s içinde engellenen saldırı sayısı eklendi. Random Forest seçildi: 48/48 saldırı 10 s içinde (XGBoost 45/48), tür bazlı F1 0,877 (zor koşularda 0,952), çevrimdışı testte 4 yanlış engel.
 
 ### Adım 8 — Kontrolcü entegrasyonu ve otomatik engelleme (8. hafta)
 
@@ -273,7 +275,7 @@ Ayrıntılı kurulum: [docs/ortam_kurulumu.md](docs/ortam_kurulumu.md).
 
 ### Adım 9 — Uçtan uca testler ve ölçümler (9. hafta)
 
-1. `run_experiment.sh`: `sudo mn -c` → kontrolcüyü seçilen dedektörle başlat → topolojiyi kur → meşru trafiği başlat → 60 s bekle → saldırıyı başlat → 120 s sürdür → durdur → logları topla. Sıra önemli: `sudo mn -c` açık `ryu-manager`'ı da öldürür, bu yüzden kontrolcüden önce çalışmalı; kontrolcü de topolojiden önce açık olmalı ki anahtarlayıcılar bağlanınca ilk kuralları alabilsin. Her senaryo × dedektör kombinasyonunu en az 5 kez koşturun ve ortalama ile standart sapmayı raporlayın.
+1. `experiments/h9.py` (her koşuda): `sudo mn -c` → kontrolcüyü seçilen dedektörle başlat → topolojiyi kur → meşru trafiği başlat → 60 s bekle → saldırıyı başlat → 120 s sürdür → durdur → logları topla. Sıra önemli: `sudo mn -c` açık `ryu-manager`'ı da öldürür, bu yüzden kontrolcüden önce çalışmalı; kontrolcü de topolojiden önce açık olmalı ki anahtarlayıcılar bağlanınca ilk kuralları alabilsin. Her senaryo × dedektör kombinasyonunu en az 5 kez koşturun ve ortalama ile standart sapmayı raporlayın.
 2. **Ölçümler:**
    - **Mitigation latency:** `kural_yazılma_zamanı − attack_log'daki başlangıç zamanı`. Her şey aynı makinede çalıştığı için saatler senkron.
    - **Canlı tespit F1:** Engellenen ve engellenmeyen kaynaklar, saldırgan ve meşru listeleriyle karşılaştırılarak hesaplanır.
@@ -283,11 +285,27 @@ Ayrıntılı kurulum: [docs/ortam_kurulumu.md](docs/ortam_kurulumu.md).
 3. **Karşılaştırmalar:**
    - Savunmasız / hacim eşiği / akış eşiği / ML: her saldırı türü için. Beklenen tablo: volumetrik saldırıda hepsi yakalar, düşük oranlı saldırılarda eşikler kaçırır.
    - Sorgu periyodu: T = 1, 3, 5 s (gecikme ve CPU dengesi)
-   - Akış bazlı engelleme / port kapatma (meşru kullanıcıya etkisi: over-blocking riskinin kanıtı)
+   - Akış bazlı engelleme / port kapatma (meşru kullanıcıya etkisi: over-blocking riskinin kanıtı). `h9.py --block-mode port`, `-al` senaryolarıyla: kenar anahtarlayıcıda `in_port` eşlemeli süreli DROP. Her portta tek host olduğundan ölçülen, saldırgan hostun kendi meşru trafiğinin kesilmesidir
    - İsteğe bağlı: `flow_limit` = 500 / 1000 / 2000
 4. **Grafikler:** confusion matrix, ROC eğrileri, model karşılaştırma bar grafiği, dedektör × saldırı türü tespit tablosu, mitigation latency kutu grafiği, bant genişliği, RTT ve bağlantı kurma süresi zaman serisi (saldırı başlangıcı ve engelleme anı dikey çizgilerle), CPU zaman serisi, tablo doluluğu grafiği.
 
 **Çıktı:** `experiments/results/` altında grafikler ve metrik tabloları.
+
+**Hazırlık notu (H9, 29 Aralık 2026):** Bağımsız inceleme sonrası koşucu `experiments/h9.py`, probe okuma `experiments/probe_metrics.py`, özet `experiments/mitigation_report.py --csv`. Bant genişliği, probe istemcisinden kurbana 1 Mbit/s sabit TCP akışıyla sunucuda ölçülür (port 5202). Reddedilen DROP her sorgu döngüsünde yeniden denenir. Canlı F1'in birimi koşudaki (kaynak, hedef, protokol) üçlüsüdür. Pilotlar (her biri **1 tekrar**, 260 s; istatistik değil, çalışırlık denemesi):
+
+| Dedektör | Senaryo | Engel gecikmesi | Not |
+|---|---|---|---|
+| none | table-flood test | engel yok | tablo 1000/1000; saldırı boyunca bağlantı medyanı 1060 ms (öncesi 45 ms) |
+| threshold_flow | table-flood test | 10,4 s | tablo doluyken (1000/1000) DROP ilk denemede kabul edildi; 10 s ölçütü aşıldı |
+| threshold_volume | volumetric-udp v1 | 4,1 s | 4 meşru (kaynak, hedef, protokol) üçlüsü yanlış engellendi |
+| ml | table-flood test-al | 6,9 s | bağlantı medyanı engelden önce 351 ms, sonra 44 ms; yanlış engel ve yan etki 0 |
+| ml | mixed v1 | 3,9 / 3,9 / 3,3 s | üç saldırı da engellendi; h6'nın kurbana ICMP'si de engellendi (yavaş UDP yanıtlarına dönen paketler) |
+| ml | legit_only v1 | - | yanlış engel 0 |
+| ml, port modu | table-flood test-al | 3,9 s | saldırganın h2'ye meşru akışı dakikada 26'dan 3'e indi, saldırı bitince de kesik kaldı (akış modunda 26 → 33) |
+
+T = 1 ve 5 s karşılaştırmasında model T = 3 s ile eğitildiği için öznitelik kayması da sonuca girer. Grafikleri `experiments/plots.py` çizer.
+
+**Sonuç notu (H9, 30–31 Aralık 2026):** 241 ana koşu ve 48 bağımsız sınav koşusu tamamlandı; sayılar, grafikler ve sınırlar `docs/h9_sonuclari.md`. Model v2 (Random Forest) ana matriste (T = 3 s) 52/52 saldırıyı en uzun 7,3 s'de, yanlış engel olmadan engelledi. Bağımsız sınavda 12/12 saldırıyı engelledi, ama sürekli meşru UDP akışlarını da engellediği için canlı F1 0,50'de kaldı. Bu, bilinen sınır olarak kabul edildi; model teslimden önce değiştirilmez.
 
 ### Adım 10 — Rapor, dokümantasyon ve sunum (10. hafta)
 
@@ -324,9 +342,9 @@ Ayrıntılı kurulum: [docs/ortam_kurulumu.md](docs/ortam_kurulumu.md).
 - [x] **H2** Ubuntu VM, Mininet, OVS, Ryu (Python 3.9) çalışıyor; `setup.sh`, `requirements.txt`, depo iskeleti hazır
 - [x] **H3** `topology.py` (TCAM sınırı dahil) ve 5'li eşlemeyle kural yazan `base_switch.py`; `pingall` başarılı
 - [x] **H4** Meşru trafik, dört düşük oranlı saldırı ve volumetrik kontrol saldırısı; `attack_log.csv` yazılıyor; savunmasız etki ölçüldü
-- [ ] **H5** `stats_collector.py` (FlowRemoved dahil) ve `features.py`; ham CSV toplandı ve etiketlendi; eşik dedektörlü uçtan uca iskelet çalışıyor
-- [ ] **H6** Temiz veri setleri, EDA notebook'u, InSDN ortak öznitelik eşlemesi
-- [ ] **H7** Eşik baseline'ları ve en az 5 model karşılaştırıldı; seçilen model kaydedildi (F1 ≥ %75)
-- [ ] **H8** `sdn_ips_controller.py` ML ile canlı tespit yapıyor, DROP kuralı yazıyor ve tabloyu boşaltıyor
-- [ ] **H9** Tüm senaryo × dedektör kombinasyonları 5'er kez koşturuldu; grafikler üretildi; latency < 10 s doğrulandı
+- [x] **H5** `stats_collector.py` (FlowRemoved dahil) ve `features.py`; ham CSV toplandı ve etiketlendi; eşik dedektörlü uçtan uca iskelet çalışıyor
+- [x] **H6** Temiz veri setleri, EDA notebook'u, InSDN ortak öznitelik eşlemesi
+- [x] **H7** Eşik baseline'ları ve en az 5 model karşılaştırıldı; seçilen model kaydedildi (F1 ≥ %75)
+- [x] **H8** `sdn_ips_controller.py` ML ile canlı tespit yapıyor, DROP kuralı yazıyor ve tabloyu boşaltıyor
+- [x] **H9** Tüm senaryo × dedektör kombinasyonları 5'er kez koşturuldu; grafikler üretildi; latency < 10 s doğrulandı
 - [ ] **H10** IEEE raporu, README, final sunumu, demo videosu

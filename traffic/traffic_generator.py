@@ -49,6 +49,9 @@ DEFAULTS = dict(
     iperf_max_bw=6.0,        # bağlantı 10 Mbit/s; tek akış onu doldurmasın
     ping_interval=1.0,       # sürekli düşük hızlı ICMP (RTT ölçümü de buradan)
     dns_mean_gap=5.0,        # DNS benzeri UDP/53 sorguları arası ortalama süre
+    http_parallel=1,         # her HTTP turunda aynı anda açılan bağlantı (tarayıcı gibi)
+    stream_pps=0,            # > 0: sürekli, iki yönlü düşük hızlı UDP akışı (ses gibi)
+    stream_len=160,          # akış paketinin veri baytı (20 ms'lik G.711 ses paketi)
 )
 DNS_QUERY_LEN = (30, 60)     # bayt; gerçek DNS sorgularına yakın
 DNS_REPLY_EXTRA = (40, 200)  # yanıt sorgudan bu kadar büyük (DNS yanıtı gibi)
@@ -165,6 +168,36 @@ def _http_request(target):
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+def _http_burst(target, n):
+    """n paralel istek: gerçek tarayıcı gibi aynı anda çok sayıda kısa bağlantı."""
+    threads = [threading.Thread(target=_http_request, args=(target,)) for _ in range(n)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+
+def udp_stream(target, pps, deadline, size=160, port=None, clock=time.time, sleep=time.sleep):
+    """Sabit kaynak portlu, sürekli UDP akışı; sunucu her pakete yanıt döner."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.setblocking(False)
+    s.connect((target, UDP_PORT if port is None else port))
+    start, sent = clock(), 0
+    try:
+        while clock() < deadline:
+            try:
+                s.send(bytes(int(size)))
+                while True:
+                    s.recv(2048)      # yanıtları boşalt
+            except OSError:
+                pass
+            sent += 1
+            sleep(max(0.0, start + sent / float(pps) - clock()))
+    finally:
+        s.close()
+    return sent
+
+
 def _iperf_session(target, cfg):
     dur = random.uniform(cfg["iperf_min_dur"], cfg["iperf_max_dur"])
     bw = random.uniform(cfg["iperf_min_bw"], cfg["iperf_max_bw"])
@@ -196,6 +229,10 @@ def run_client(targets, duration, cfg, seed=None):
         print("uyarı: iperf3 bulunamadı, iperf trafiği atlanacak", flush=True)
     deadline = time.time() + duration
     pings = _ping_loop(targets, cfg["ping_interval"], deadline)
+    if cfg.get("stream_pps", 0) > 0:
+        threading.Thread(target=udp_stream, daemon=True,
+                         args=(targets[0], cfg["stream_pps"], deadline,
+                               cfg.get("stream_len", 160))).start()
     next_http = time.time() + random.expovariate(1.0 / cfg["http_mean_gap"])
     next_iperf = time.time() + random.expovariate(1.0 / cfg["iperf_mean_gap"])
     next_dns = time.time() + random.expovariate(1.0 / cfg["dns_mean_gap"])
@@ -203,7 +240,10 @@ def run_client(targets, duration, cfg, seed=None):
         while time.time() < deadline:
             now = time.time()
             if now >= next_http:
-                _http_request(random.choice(targets))
+                if cfg.get("http_parallel", 1) > 1:
+                    _http_burst(random.choice(targets), int(cfg["http_parallel"]))
+                else:
+                    _http_request(random.choice(targets))
                 next_http = now + random.expovariate(1.0 / cfg["http_mean_gap"])
             if now >= next_iperf and _have("iperf3"):
                 _iperf_session(random.choice(targets), cfg)

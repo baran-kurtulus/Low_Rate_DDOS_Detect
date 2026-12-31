@@ -16,9 +16,12 @@ Senaryo biçimi (YAML), traffic/scenarios/ altında. Örnek:
     legit:
       clients: [h3, h4, h5, h7, h8]
       targets: [h1, h2]    # meşru trafiğin hedef sunucuları
+      params: {http_mean_gap: 1}  # isteğe bağlı: traffic_generator.DEFAULTS üzerine
+      client_params: {h3: {ping_interval: 0.5}}  # isteğe bağlı: istemciye özel
     probe:                 # savunmasız etki ölçümü (isteğe bağlı)
       client: h4           # saldırganla aynı anahtarlayıcıda olmalı
       target: h1
+      bandwidth_mbit: 1    # isteğe bağlı: sabit hızlı TCP ile bant genişliği ölçümü
     attacks:
       - host: h6
         type: syn-pulse    # attack_simulator alt komutu
@@ -39,6 +42,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                 "..", "traffic"))
 import attack_log  # noqa: E402
 import roles  # noqa: E402
+import traffic_generator  # noqa: E402
 
 # attack_simulator alt komutu -> attack_log tür sabiti (tutarlılık doğrulaması).
 ATTACK_SUBCOMMANDS = {
@@ -112,6 +116,19 @@ def validate_scenario(data, source="<veri>"):
                                 % (source, h))
     sc["legit"] = {"clients": clients, "targets": targets,
                    "attacker_clients": a_clients, "attacker_targets": a_targets}
+    params = dict(legit.get("params") or {})
+    client_params = dict(legit.get("client_params") or {})
+    for h, extra in [(None, params)] + list(client_params.items()):
+        if h is not None and h not in clients:
+            raise ScenarioError("%s: legit.client_params: %r istemci değil" % (source, h))
+        for key, val in extra.items():
+            if (key not in traffic_generator.DEFAULTS or not isinstance(val, (int, float))
+                    or val < 0):
+                raise ScenarioError("%s: legit.params.%s geçersiz" % (source, key))
+    if params:
+        sc["legit"]["params"] = params
+    if client_params:
+        sc["legit"]["client_params"] = client_params
 
     for i, atk in enumerate(sc["attacks"]):
         where = "%s: attacks[%d]" % (source, i)
@@ -139,6 +156,10 @@ def validate_scenario(data, source="<veri>"):
                 raise ScenarioError("%s: probe.%s eksik" % (source, key))
         if probe["client"] not in roles.HOSTS:
             raise ScenarioError("%s: probe.client bilinmeyen host" % source)
+        bw = probe.setdefault("bandwidth_mbit", 0)
+        if not isinstance(bw, (int, float)) or not 0 <= bw < roles.LINK_BW_MBIT:
+            raise ScenarioError("%s: probe.bandwidth_mbit 0 ile %d arasında olmalı"
+                                % (source, roles.LINK_BW_MBIT))
     return sc
 
 
@@ -156,14 +177,43 @@ def server_cmd(repo_dir):
             "server"]
 
 
-def client_cmd(repo_dir, targets, duration, seed=None):
+def client_cmd(repo_dir, targets, duration, seed=None, params=None):
     """targets: host adları; roles'tan IP'ye çevrilir."""
     ips = ",".join(roles.HOSTS[h]["ip"] for h in targets)
     cmd = ["python3", os.path.join(repo_dir, "traffic", "traffic_generator.py"),
            "client", "--targets", ips, "--duration", "%g" % duration]
     if seed is not None:
         cmd += ["--seed", str(seed)]
+    for key in sorted(params or {}):
+        cmd += ["--" + key.replace("_", "-"), "%g" % params[key]]
     return cmd
+
+
+PROBE_IPERF_PORT = 5202   # 5201 meşru istemcilerin; iperf3 sunucusu tek test kabul eder
+
+
+def connect_probe_cmd(target_ip):
+    """Saniyede bir yeni TCP bağlantısı. Satır: <unix_ts> <time_connect_s> <http_code>;
+    kod 000 = bağlanamadı (süre alanı o zaman anlamsızdır)."""
+    return ["bash", "-c",
+            "while true; do printf '%s ' \"$(date +%s.%N)\"; "
+            "curl -s -o /dev/null --max-time 5 "
+            "-w '%{time_connect} %{http_code}\\n' http://" + target_ip + "/; "
+            "sleep 1; done"]
+
+
+def bandwidth_server_cmd():
+    """Alınan hızı saniyede bir Unix zaman damgasıyla yazar."""
+    return ["iperf3", "-s", "-p", str(PROBE_IPERF_PORT), "-i", "1", "-f", "k",
+            "--forceflush", "--timestamps=%s "]
+
+
+def bandwidth_client_cmd(target_ip, mbit, duration):
+    """Bağlantı koparsa yeniden kurar; küçük blok (-l) saniyelik değeri düzgün tutar."""
+    return ["bash", "-c",
+            "while true; do iperf3 -c %s -p %d -b %gM -l 1250 -t %d "
+            "--connect-timeout 3000; sleep 1; done"
+            % (target_ip, PROBE_IPERF_PORT, mbit, int(duration))]
 
 
 def attack_cmd(repo_dir, attack, log_path):

@@ -62,6 +62,9 @@ def prepare(raw_root, out_dir):
     for run in _ok_runs(raw_root):
         run_id = run["run_id"]
         run_dir = os.path.join(raw_root, run_id)
+        if build_features.is_ips_run(run_dir):   # engelleme açıkken toplanan veri eğitime girmez
+            print("atlandı (IPS koşusu): %s" % run_id)
+            continue
         flow_limit = int(run.get("flow_limit") or build_features.DEFAULT_FLOW_LIMIT)
         rows, fx = build_features.replay(run_dir, run_id, flow_limit,
                                          return_extractor=True)

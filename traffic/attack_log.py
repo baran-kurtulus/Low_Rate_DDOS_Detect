@@ -66,8 +66,8 @@ class AttackLogWriter:
             ep = log.start("syn_pulse", "10.0.0.6", "10.0.0.1", {"rate": 1000})
             ...  # saldırı
             log.end(ep)
-    start() başlangıç zamanını hemen diske yazar; end() satırı bitiş zamanıyla
-    tamamlar. Böylece saldırı yarıda kesilse de başlangıç kaydı kaybolmaz.
+    Satır diske end() ile (ya da with bloğundan çıkarken) yazılır. Süreç SIGKILL
+    ile öldürülürse açık dilimin kaydı kaybolur.
     """
 
     def __init__(self, path):

@@ -25,8 +25,8 @@ ATTACK_TYPES = ("syn_pulse", "table_flood", "slow_udp", "low_icmp", "volumetric_
 DENSE_TYPES = ("table_flood", "syn_pulse")
 LABEL_COLUMNS = ["label", "attack_type", "attack_side_effect", "split"]
 # Değerlendirme için gereken tanımlayıcılar; geri kalanı belleği boşa harcar.
-KEY_COLUMNS = ["ts", "run_id", "ipv4_src", "ip_proto"]
-_CATEGORICAL = ("run_id", "ipv4_src", "attack_type", "split")
+KEY_COLUMNS = ["ts", "run_id", "ipv4_src", "ipv4_dst", "ip_proto"]
+_CATEGORICAL = ("run_id", "ipv4_src", "ipv4_dst", "attack_type", "split")
 DEFAULT_DATASET = os.path.join(REPO_DIR, "data", "processed", "dataset.csv.gz")
 
 

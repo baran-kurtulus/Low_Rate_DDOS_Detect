@@ -79,6 +79,13 @@ class PrepareAllTest(unittest.TestCase):
         self.assertAlmostEqual(r1["cpu_max"], 1.0)
         self.assertTrue(os.path.exists(os.path.join(self.out, "collection_summary.csv")))
 
+    def test_ips_run_never_enters_training_data(self):
+        with open(os.path.join(self.raw, "r2", rs.IPS_CONFIG), "w") as fh:
+            fh.write("{}")
+        self.prepare_all.prepare(self.raw, self.out)
+        ds = pd.read_csv(os.path.join(self.out, "dataset.csv.gz"))
+        self.assertEqual(set(ds["run_id"]), {"r1"})
+
     def test_mismatch_run_excluded(self):
         p = os.path.join(self.raw, "r2", rs.FEATURES_LIVE)
         rows = rs.read_rows(p)

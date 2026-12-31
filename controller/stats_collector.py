@@ -8,6 +8,7 @@ Ortam değişkenleri:
     LOWRATE_RUN_ID      koşu kimliği (varsayılan "manual")
     LOWRATE_OUT_DIR     çıktı dizini (varsayılan data/raw/<run_id>)
     LOWRATE_FLOW_LIMIT  tablo doluluğu paydası (varsayılan 1000)
+    LOWRATE_POLL_PERIOD sorgu periyodu T, s (varsayılan 3; model T = 3 ile eğitildi)
 
 Bu dosya yalnızca Ryu bağdaştırıcısıdır: olayları collector_core'a iletir.
 Öznitelik mantığı controller/features.py'de, dosya biçimi raw_schema.py'de.
@@ -29,7 +30,9 @@ from ryu.lib import hub  # noqa: E402
 from base_switch import BaseSwitch  # noqa: E402
 from collector_core import CollectorCore  # noqa: E402
 
-POLL_PERIOD = 3.0
+POLL_PERIOD = float(os.environ.get("LOWRATE_POLL_PERIOD", "3"))
+if POLL_PERIOD <= 0:
+    raise ValueError("LOWRATE_POLL_PERIOD pozitif olmalı")
 REPO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 _L4 = (("l4_src", ("tcp_src", "udp_src")), ("l4_dst", ("tcp_dst", "udp_dst")))
@@ -39,7 +42,7 @@ def flow_record(match_get, stat):
     """OFPFlowStats / OFPFlowRemoved -> features.py akış kaydı."""
     rec = {"priority": stat.priority, "eth_type": match_get("eth_type"),
            "ipv4_src": match_get("ipv4_src"), "ipv4_dst": match_get("ipv4_dst"),
-           "ip_proto": match_get("ip_proto")}
+           "ip_proto": match_get("ip_proto"), "in_port": match_get("in_port")}
     for out, names in _L4:
         val = None
         for name in names:
@@ -104,7 +107,9 @@ class StatsCollector(BaseSwitch):
         cycle_ms = None
         if not c["pending"] and c["last"] is not None:
             cycle_ms = round((c["last"] - c["start"]) * 1000.0, 3)
+        infer_ms, infer_rows = self._take_infer_stats()
         return {"ts": round(time.time(), 6), "poll_id": c["poll_id"],
+                "infer_ms": infer_ms, "infer_rows": infer_rows,
                 "cycle_ms": cycle_ms, "n_flows": c["n_flows"],
                 "cpu_percent": self.proc.cpu_percent(None),
                 "rss_mb": round(self.proc.memory_info().rss / 1e6, 3)}
@@ -161,6 +166,10 @@ class StatsCollector(BaseSwitch):
     # sdn_ips_controller geçersiz kılar; toplayıcıda boştur.
     def _on_poll_rows(self, dpid, flows, rows):
         """Sorgu yanıtı: ham akış kayıtları (DROP dahil) ve canlı öznitelik satırları."""
+
+    def _take_infer_stats(self):
+        """(son sorgu döngüsündeki toplam tahmin süresi ms, satır sayısı)."""
+        return None, None
 
     def _on_removed_row(self, row, flow, reason):
         """FlowRemoved'dan üretilen öznitelik satırı (yalnız normal IP kuralları)."""

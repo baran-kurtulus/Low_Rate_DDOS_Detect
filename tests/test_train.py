@@ -79,6 +79,14 @@ class SelectModelTest(unittest.TestCase):
                {"name": "c", "macro_type_f1": 0.5, "false_blocks": 0, "inference_ms": 0.1}]
         self.assertEqual(train.select_model(res), "b")
 
+    def test_late_detection_excludes_model(self):
+        import train
+        res = [{"name": "xgb", "macro_type_f1": 0.92, "false_blocks": 1,
+                "episodes_in_target": 45, "inference_ms": 5.0},
+               {"name": "rf", "macro_type_f1": 0.88, "false_blocks": 4,
+                "episodes_in_target": 48, "inference_ms": 7.5}]
+        self.assertEqual(train.select_model(res), "rf")
+
     def test_none_pass_picks_best_worst_case(self):
         import train
         res = [{"name": "a", "macro_type_f1": 0.95, "hard_macro_type_f1": 0.5,
