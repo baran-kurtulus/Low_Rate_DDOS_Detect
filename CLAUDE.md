@@ -39,17 +39,24 @@ sudo ovs-ofctl -O OpenFlow13 dump-flows s1   # anahtarlayıcı kurallarını gö
 source .venv/bin/activate && LOWRATE_DETECTOR=ml ryu-manager controller/sdn_ips_controller.py
                                              # dedektör: ml | threshold_volume | threshold_flow | none; günlük <out_dir>/mitigation_log.csv
 # H5 veri toplama (sistem Python'u, root'suz; sudo'yu kendisi mutlak yollarla çağırır)
-python3 experiments/collect.py --dry-run     # plan ve tahmini süre (44 koşu: 31 + 13 "-al" ek koşu, ~9,3 saat)
+python3 experiments/collect.py --dry-run     # plan ve tahmini süre (52 koşu: 31 + 13 "-al" + 8 çeşitlendirilmiş, ~11 saat)
 python3 experiments/collect.py --pilot       # kısa deneme -> data/raw/pilot/
 python3 experiments/collect.py --resume      # tam toplama; başarılı koşuları atlar
 .venv/bin/python ml/build_features.py data/raw/<run_id> --check   # oynatma = canlı mı
 .venv/bin/python ml/prepare_all.py           # data/processed/dataset.csv.gz + collection_summary.csv
 .venv/bin/python ml/insdn_experiment.py       # InSDN karşılaştırması (~7 dk; Ryu/Mininet kapalıyken); veri: data/raw/insdn/InSDN_DatasetCSV/*.csv
 .venv/bin/python ml/insdn_checks.py           # InSDN sonuçlarının denetimi (~5 dk); yorum ve veri kaynağı: docs/insdn_deneyi.md
+.venv/bin/python ml/train.py --evaluate-only  # kayıtlı modelleri eğitmeden yeniden değerlendir
 .venv/bin/python ml/train.py                  # eşikler + 7 model, karşılaştırma, ml/models/model.joblib (Ryu/Mininet kapalıyken; ~5 dk)
 # H8 canlı engelleme: kısa koşu (260 s) + özet
 python3 experiments/collect.py --pilot --detector ml --only "^slow-udp test-al r1$" --out data/raw/ips_smoke
 .venv/bin/python experiments/mitigation_report.py data/raw/ips_smoke/pilot/pilot_*
+# H9 deney matrisi (sistem Python'u): 7 senaryo × 4 dedektör × 5 tekrar, 260 s koşu, ~12 saat -> data/raw/h9/
+python3 experiments/h9.py --dry-run
+python3 experiments/h9.py --resume            # yarıda kalırsa aynı komut; --poll-period 1 ile T karşılaştırması
+python3 experiments/h9.py --detectors ml --al --only test-al --block-mode port   # port kapatma karşılaştırması (flow ile de çalıştır)
+.venv/bin/python experiments/mitigation_report.py data/raw/h9/h9_* --csv experiments/results/h9/h9
+.venv/bin/python experiments/plots.py         # H9 grafikleri -> experiments/results/h9/fig_*.png; sonuçlar: docs/h9_sonuclari.md
 ```
 
 ## Depo yapısı
@@ -81,11 +88,12 @@ docs/        rapor, sunum, diyagramlar
 ### Makine öğrenmesi
 - IP adresi, port ve zaman damgası model girdisi olmaz; yalnızca etiketleme ve analizde kullanılır.
 - Train/test ayrımı koşu (run) veya zaman bazlıdır, rastgele satır bölme yapılmaz. Çapraz doğrulamada `GroupKFold` kullanılır.
+- Model v2 (Random Forest, `ml/models/v2/`) donduruldu; teslimden önce yeniden eğitme veya değiştirme. `train.py` `ml/models/model.joblib`'in üzerine yazar.
 - Ana metrik F1. Her model için çıkarım süresi de raporlanır.
 - Model, ölçekleyici ve öznitelik sırası tek bir `joblib` dosyasında birlikte kaydedilir.
 
 ### Önleme
-- DROP kuralı akış bazlıdır: `OFPMatch(eth_type=0x0800, ipv4_src=..., ipv4_dst=..., ip_proto=...)`, boş eylem listesi, `priority=100`, `hard_timeout` ile. Port kapatma yapılmaz. Hedef IP eşlemede: saldırganın başka hostlara meşru trafiği kesilmez ve DROP sayacını büyütüp engeli gereksiz yere yenilemez (`PROJE_PLANI.md` H8 uygulama notu). Onay penceresi ve engel anahtarı da `(ipv4_src, ipv4_dst, ip_proto)`.
+- DROP kuralı akış bazlıdır: `OFPMatch(eth_type=0x0800, ipv4_src=..., ipv4_dst=..., ip_proto=...)`, boş eylem listesi, `priority=100`, `hard_timeout` ile. Port kapatma yapılmaz; tek istisna H9 over-blocking karşılaştırmasıdır (`LOWRATE_BLOCK_MODE=port`, varsayılan `flow`). Hedef IP eşlemede: saldırganın başka hostlara meşru trafiği kesilmez ve DROP sayacını büyütüp engeli gereksiz yere yenilemez (`PROJE_PLANI.md` H8 uygulama notu). Onay penceresi ve engel anahtarı da `(ipv4_src, ipv4_dst, ip_proto)`.
 - Normal kuralların önceliği 1–10 aralığında kalır.
 - Onay kuralı: bir (kaynak, hedef, protokol) son 30 s içinde en az 2 tespit alınca engellenir (art arda pencere kuralı darbeli saldırıyı kaçırır). Değerler parametredir.
 - Sıralama: önce saldırganın mevcut kuralları `OFPFC_DELETE` ile silinir, sonra DROP kuralı yazılır. Tablo `flow_limit`'e dayanmışsa (tablo şişirme) DROP kuralı aksi hâlde reddedilir. Engellenen kaynak için yeni yönlendirme kuralı yazılmaz.

@@ -14,11 +14,12 @@ except ImportError:
     HAVE_PANDAS = False
 
 H6, H4 = "10.0.0.6", "10.0.0.4"
+H1, H2 = "10.0.0.1", "10.0.0.2"
 
 
 def rows(spec):
     """spec: (run_id, ts, src, proto, label, attack_type)"""
-    return pd.DataFrame([{"run_id": r, "ts": ts, "ipv4_src": s, "ip_proto": p,
+    return pd.DataFrame([{"run_id": r, "ts": ts, "ipv4_src": s, "ipv4_dst": H1, "ip_proto": p,
                           "label": lab, "attack_type": t}
                          for r, ts, s, p, lab, t in spec])
 
@@ -106,6 +107,15 @@ class EpisodeEvalTest(unittest.TestCase):
         df = rows([("r", 5.0, H6, 1, 0, ""), ("r", 8.0, H6, 1, 0, "")])
         eps, _ = self.ev.episode_eval(df, np.array([1, 1]), {"r": [ep(2.0, 20.0)]}, {H6})
         self.assertFalse(bool(eps.iloc[0]["blocked"]))
+
+    def test_attackers_legit_traffic_does_not_count_as_blocked_attack(self):
+        df = rows([("r", 5.0, H6, 6, 0, ""), ("r", 8.0, H6, 6, 0, "")])
+        df["ipv4_dst"] = H2
+        e = dict(ep(2.0, 20.0), target_ip=H1)
+        eps, _ = self.ev.episode_eval(df, np.array([1, 1]), {"r": [e]}, {H6})
+        self.assertFalse(bool(eps.iloc[0]["blocked"]))
+        self.assertEqual(self.ev.side_blocks(df, np.array([1, 1]), {H6}),
+                         [("r", H6, H2, 6)])
 
     def test_false_block_on_legit_source(self):
         df = rows([("r", 5.0, H4, 6, 0, ""), ("r", 9.0, H4, 6, 0, ""),

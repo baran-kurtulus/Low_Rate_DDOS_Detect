@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """H5 gözetimsiz veri toplama sürücüsü (sistem Python'u, root'suz).
 
-    python3 experiments/collect.py              # 31 koşunun tamamı (~6,5 saat)
+    python3 experiments/collect.py              # 52 koşunun tamamı (~11 saat)
     python3 experiments/collect.py --resume     # başarılı koşuları atla
     python3 experiments/collect.py --dry-run    # planı ve tahmini süreyi göster
     python3 experiments/collect.py --only '^syn-pulse'   # "<kind> <variant> r<n>" üzerinde regex
@@ -11,7 +11,7 @@ Her koşu: sudo mn -c -> Ryu (stats_collector) başlat -> run_scenario.py (sudo)
 -> Ryu'yu SIGINT ile durdur -> runs.csv'ye satır. Hatalı koşu loglanır, sürücü
 devam eder. Root komutları sudoers'ın izin verdiği mutlak yollarla çağrılır.
 Mininet hostları PID ad alanını paylaştığı için burada `pkill -f` kullanılmaz;
-süreçler PID ile durdurulur.
+süreçler PID ile durdurulur. Tekrarlı dedektör deneyleri için: experiments/h9.py.
 """
 
 import argparse
@@ -76,11 +76,11 @@ def _git_commit():
         return ""
 
 
-def _append_run(runs_csv, row):
+def _append_run(runs_csv, row, fields=None):
     new = not os.path.exists(runs_csv)
     os.makedirs(os.path.dirname(runs_csv), exist_ok=True)
     with open(runs_csv, "a", newline="") as fh:
-        w = csv.DictWriter(fh, fieldnames=RUNS_FIELDS)
+        w = csv.DictWriter(fh, fieldnames=fields or RUNS_FIELDS)
         if new:
             w.writeheader()
         w.writerow(row)
@@ -123,8 +123,11 @@ def _stop(proc, sig, timeout, name):
 
 
 def run_one(spec, out_root, runner=subprocess, sleep=time.sleep, now=time.time,
-            duration_override=None, prefix="", detector=None):
+            duration_override=None, prefix="", detector=None, poll_period=None,
+            bandwidth_mbit=0, block_mode=None, model=None):
     sc = plan.scenario_dict(spec.kind, spec.variant)
+    if bandwidth_mbit:
+        sc["probe"]["bandwidth_mbit"] = bandwidth_mbit
     run_id = prefix + make_run_id(spec, now())
     out_dir = os.path.join(out_root, run_id)
     duration = duration_override or sc["duration"]
@@ -145,7 +148,13 @@ def run_one(spec, out_root, runner=subprocess, sleep=time.sleep, now=time.time,
     app = COLLECTOR_APP
     if detector is not None:   # H8: canlı tespit ve engelleme
         env["LOWRATE_DETECTOR"] = detector
+        if model is not None:
+            env["LOWRATE_MODEL"] = model
         app = IPS_APP
+    if poll_period is not None:
+        env["LOWRATE_POLL_PERIOD"] = "%g" % poll_period
+    if block_mode is not None:
+        env["LOWRATE_BLOCK_MODE"] = block_mode
     with open(os.path.join(out_dir, "ryu.log"), "w") as ryu_log, \
             open(os.path.join(out_dir, "run.log"), "w") as run_log:
         ryu = runner.Popen([RYU_MANAGER, app], env=env, cwd=REPO_DIR,
@@ -224,6 +233,10 @@ def main(argv=None):
                    help="verilirse Ryu uygulaması sdn_ips_controller (canlı engelleme)")
     args = p.parse_args(argv)
 
+    if (args.detector and not args.pilot
+            and os.path.realpath(args.out) == os.path.realpath(p.get_default("out"))):
+        p.error("--detector ile koşular eğitim verisine (data/raw) yazılamaz; "
+                "experiments/h9.py kullanın ya da --out verin")
     if args.pilot and not args.only:
         specs = [PILOT_SPEC]
     else:

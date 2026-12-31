@@ -52,13 +52,15 @@ Uyulması gereken kurallar (CLAUDE.md):
 
 Mevcut çevrimdışı sonuçlar (`experiments/results/ml/model_comparison.csv`, tek test bölmesi):
 
+(29 Aralık 2026'da hedef IP'li anahtarla yeniden değerlendirildi; modeller değişmedi.)
+
 | Dedektör | F1 | Engellenen bölüm | Yanlış engel | Çıkarım (ms) |
 |---|---|---|---|---|
-| xgb (seçilen) | 0,999 | 45/45 | 0 | 3,6 |
-| rf | 0,999 | 45/45 | 0 | 5,1 |
-| dt | 0,998 | 45/45 | 15 | 0,6 |
+| xgb (seçilen) | 0,999 | 45/45 | 0 | 3,1 |
+| rf | 0,999 | 45/45 | 0 | 4,3 |
+| dt | 0,998 | 45/45 | 24 | 0,5 |
 | threshold_flow | 0,688 | 11/45 | 0 | 0,007 |
-| threshold_volume | 0,000 | 5/45 | 101 | 0,007 |
+| threshold_volume | 0,000 | 3/45 | 126 | 0,006 |
 
 Canlı duman testi (ML, 260 s pilot, her senaryo 1 tekrar, `data/raw/ips_smoke2`): `table-flood test` 4,9 s, `slow-udp test-al` 5,1 s'de engellendi; meşru kaynak engellenmedi.
 
@@ -66,7 +68,7 @@ Canlı duman testi (ML, 260 s pilot, her senaryo 1 tekrar, `data/raw/ips_smoke2`
 
 1. **Saldırgan hostun meşru trafiği yanlış engelleniyor.** `slow-udp test-al` koşusunda UDP saldırısı engellendikten ~6 s sonra saldırgan hostun (10.0.0.6) h2'ye attığı meşru ping (ICMP) skor **0,565** ile iki kez tespit edildi ve engellendi; ping sürdüğü için engel sürekli yenilendi. Çevrimdışı değerlendirme (`ml/evaluate.py` bölüm değerlendirmesi) saldırgan IP'lerinin saldırı bölümü dışındaki tespitlerini yanlış engel saymadığı için bu ölçülmemişti.
    - Bu ICMP satırlarının hangi özniteliklerle 0,5'in üstüne çıktığını inceleyin (ör. `src_*` pencere öznitelikleri saldırı sırasındaki UDP akışlarından mı etkileniyor?).
-   - `evaluate.py`'ye "saldırgan kaynağın bölüm dışı / farklı protokoldeki tespitleri" için ayrı bir sayaç eklenebilir.
+   - Bu durum artık ayrı sayılıyor: `evaluate.side_blocks` (`attacker_side_blocks` sütunu) ve canlıda `mitigation_report.py` "yan etki".
 2. **Karar eşiği.** Şu an 0,5. `table-flood test` koşusunda meşru kaynak 10.0.0.8 (TCP) bir kez **0,573** skorla tespit aldı (onay kuralı nedeniyle engellenmedi). Eşiği 0,6–0,7'ye çekmenin F1 ve gecikmeye etkisini ölçmek faydalı olur.
 3. **Zor (`-al`) koşular.** Saldırganın aynı anda meşru trafik de ürettiği koşulların ayrı metriği `hard_macro_type_f1`; xgb 0,953, rf 0,957. Protokol bazlı F1 (`per_type_f1.csv`) farklarına bakılabilir.
 4. **Genel F1'in çok yüksek olması.** 0,999 tek bir test bölmesinden. `GroupKFold` katları arasında sapmayı ve koşu sızıntısı olmadığını kontrol edin.

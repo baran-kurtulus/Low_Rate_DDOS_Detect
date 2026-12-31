@@ -9,6 +9,7 @@ features_live.csv.gz ile karşılaştırır; fark varsa çıkış kodu 1.
 """
 
 import argparse
+import json
 import os
 import sys
 
@@ -53,8 +54,19 @@ def is_ips_run(run_dir):
     return os.path.exists(os.path.join(run_dir, IPS_CONFIG))
 
 
-def replay(run_dir, run_id, flow_limit, poll_period=POLL_PERIOD,
+def poll_period_of(run_dir):
+    """IPS koşusunun kayıtlı sorgu periyodu; kayıt yoksa 3 s (H5 toplaması)."""
+    path = os.path.join(run_dir, IPS_CONFIG)
+    if not os.path.exists(path):
+        return POLL_PERIOD
+    with open(path) as fh:
+        return float(json.load(fh).get("poll_period", POLL_PERIOD))
+
+
+def replay(run_dir, run_id, flow_limit, poll_period=None,
            return_extractor=False):
+    if poll_period is None:
+        poll_period = poll_period_of(run_dir)
     fx = FeatureExtractor(flow_limit, poll_period, run_id=run_id,
                           ignore_deleted=is_ips_run(run_dir))
     rows = []

@@ -1,5 +1,5 @@
-"""H5 veri toplama koşu planı: varyantlar, senaryo sözlükleri ve 44 koşuluk liste
-(31 ana + 13 "-al" ek koşu).
+"""H5 veri toplama koşu planı: varyantlar, senaryo sözlükleri ve 52 koşuluk liste
+(31 ana + 13 "-al" ek koşu + 8 çeşitlendirilmiş koşu, diverse_plan.py).
 
 Saf Python (Mininet/Ryu import etmez); sistem Python'unda collect.py kullanır.
 Spec: docs/superpowers/specs/2026-12-13-h5-veri-toplama-design.md, Bölüm 6.
@@ -11,6 +11,9 @@ aralığının ortasındadır ve yalnızca teste ayrılır.
 
 import random
 from collections import namedtuple
+
+import diverse_plan
+import stress_plan
 
 RUN_DURATION = 720
 WINDOW_STARTS = (60, 270, 480)
@@ -97,6 +100,10 @@ def scenario_dict(kind, variant):
         sc["legit"]["attacker_clients"] = hosts
         sc["legit"]["attacker_targets"] = list(AL_TARGETS)
         return sc
+    if (kind, variant) in diverse_plan.ALL:
+        return diverse_plan.apply(scenario_dict(kind, "v1" + AL_SUFFIX), kind, variant)
+    if (kind, variant) in stress_plan.STRESS:
+        return stress_plan.apply(scenario_dict(kind, "v1"), kind, variant)
     sc = {"name": "%s_%s" % (kind, variant),
           "description": "H5 toplama: %s, varyant %s" % (kind, variant),
           "duration": RUN_DURATION, "flow_limit": 1000,
@@ -144,6 +151,7 @@ def build_runs(shuffle_seed=0):
     ordered.append(("legit_only", "v1" + AL_SUFFIX, 1, "test"))
     for kind, variant, repeat in AL_EXTRA_TRAIN:
         ordered.append((kind, variant, repeat, "train"))
+    ordered.extend(diverse_plan.COLLECT)
     runs = [RunSpec(k, v, r, s, 1000 + 10 * i)
             for i, (k, v, r, s) in enumerate(ordered)]
     random.Random(shuffle_seed).shuffle(runs)
