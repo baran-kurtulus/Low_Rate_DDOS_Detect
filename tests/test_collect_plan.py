@@ -95,10 +95,10 @@ class CollectPlanTest(unittest.TestCase):
 
     def test_build_runs_counts_and_splits(self):
         runs = cp.build_runs()
-        self.assertEqual(len(runs), 44)
-        self.assertEqual(sum(r.split == "test" for r in runs), 16)
-        self.assertEqual(len({r.seed_base for r in runs}), 44)
-        self.assertEqual(len({(r.kind, r.variant, r.repeat) for r in runs}), 44)
+        self.assertEqual(len(runs), 52)
+        self.assertEqual(sum(r.split == "test" for r in runs), 18)
+        self.assertEqual(len({r.seed_base for r in runs}), 52)
+        self.assertEqual(len({(r.kind, r.variant, r.repeat) for r in runs}), 52)
         tests = {(r.kind, r.variant, r.repeat) for r in runs if r.split == "test"}
         self.assertIn(("legit_only", "v1", 3), tests)
         self.assertIn(("mixed", "v1", 2), tests)

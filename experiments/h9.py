@@ -5,6 +5,7 @@
     python3 experiments/h9.py --resume                  # başarılı koşuları atlar
     python3 experiments/h9.py --detectors ml,none --only '^table-flood test r1$'
     python3 experiments/h9.py --detectors ml --poll-period 1   # T karşılaştırması
+    python3 experiments/h9.py --stress --detectors ml --repeats 1   # zorlama deneyi
     python3 experiments/h9.py --detectors ml --al --only 'test-al' --block-mode port
                                                         # port kapatma karşılaştırması
     python3 experiments/h9.py --al                      # saldırganın meşru trafik de ürettiği senaryolar
@@ -30,32 +31,48 @@ REPO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO_DIR, "experiments"))
 import collect  # noqa: E402
 import collect_plan as plan  # noqa: E402
+import diverse_plan  # noqa: E402
+import stress_plan  # noqa: E402
 
 SCENARIOS = tuple((k, "test") for k in plan.VARIANTS) + (
     ("volumetric-udp", "v1"), ("mixed", "v1"), ("legit_only", "v1"))
 AL_SCENARIOS = tuple((k, "test" + plan.AL_SUFFIX) for k in plan.VARIANTS)
 DETECTORS = ("none", "threshold_volume", "threshold_flow", "ml")
 SEED_BASE = 100000      # H5 tohumları 1000-1500 aralığındadır
+STRESS_SCENARIOS = tuple(stress_plan.STRESS) + AL_SCENARIOS
+STRESS_SEED_BASE = 200000
+EXAM_SCENARIOS = tuple(diverse_plan.EXAM)   # model v2 son sınavı
+EXAM_SEED_BASE = 300000
 DURATION = 260          # 60 s ısınma + ilk saldırı penceresi + toparlanma
 FIELDS = collect.RUNS_FIELDS + ["detector", "block_mode", "poll_period", "duration", "bandwidth_mbit"]
 KEY = ("detector", "block_mode", "poll_period", "duration", "bandwidth_mbit", "kind",
        "variant", "repeat")
 
 
-def build(detectors, repeats, al=False):
+def build(detectors, repeats, al=False, stress=False, exam=False):
     """[(RunSpec, dedektör)]: tekrar içinde karıştırılmış, sabit sırayla."""
-    scen = SCENARIOS + AL_SCENARIOS
+    scen = STRESS_SCENARIOS if stress else SCENARIOS + AL_SCENARIOS
+    base = STRESS_SEED_BASE if stress else SEED_BASE
+    if exam:
+        scen, base = EXAM_SCENARIOS, EXAM_SEED_BASE
     out = []
     for rep in range(1, repeats + 1):
         block = []
         for i, (kind, variant) in enumerate(scen):
-            if (kind, variant) in AL_SCENARIOS and not al:
+            if (kind, variant) in AL_SCENARIOS and not (al or stress):
                 continue
-            spec = plan.RunSpec(kind, variant, rep, "h9", SEED_BASE + 1000 * rep + 10 * i)
+            spec = plan.RunSpec(kind, variant, rep, "h9", base + 1000 * rep + 10 * i)
             block += [(spec, d) for d in detectors]
         random.Random(rep).shuffle(block)
         out += block
     return out
+
+
+def model_path(detector):
+    """"ml-<ad>" -> ml/models/<ad>/model.joblib (saklanan model sürümü); diğerleri None."""
+    if not detector.startswith("ml-"):
+        return None
+    return os.path.join(REPO_DIR, "ml", "models", detector[3:], "model.joblib")
 
 
 def run_key(row):
@@ -73,8 +90,13 @@ def done_keys(runs_csv):
 def main(argv=None, runner=subprocess, sleep=time.sleep):
     p = argparse.ArgumentParser(description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--out", default=os.path.join(REPO_DIR, "data", "raw", "h9"))
-    p.add_argument("--detectors", default=",".join(DETECTORS))
+    p.add_argument("--out", default=None, help="varsayılan data/raw/h9 (--stress: h9_stress, --exam: h9_exam)")
+    p.add_argument("--stress", action="store_true",
+                   help="ana matris yerine zorlama senaryoları (stress_plan.py)")
+    p.add_argument("--exam", action="store_true",
+                   help="model v2 son sınavı (diverse_plan.EXAM)")
+    p.add_argument("--detectors", default=",".join(DETECTORS),
+                   help="ml-<ad>: ml/models/<ad>/model.joblib (ör. ml-v1,ml-v2)")
     p.add_argument("--repeats", type=int, default=5)
     p.add_argument("--duration", type=float, default=DURATION)
     p.add_argument("--poll-period", type=float, default=3.0)
@@ -87,8 +109,14 @@ def main(argv=None, runner=subprocess, sleep=time.sleep):
     p.add_argument("--resume", action="store_true")
     p.add_argument("--dry-run", action="store_true")
     args = p.parse_args(argv)
+    args.out = args.out or os.path.join(REPO_DIR, "data", "raw",
+                                        "h9_exam" if args.exam else
+                                        "h9_stress" if args.stress else "h9")
+    if args.exam and args.stress:
+        p.error("--exam ile --stress birlikte kullanılamaz")
     detectors = [d for d in args.detectors.split(",") if d]
-    unknown = sorted(set(detectors) - set(DETECTORS))
+    unknown = sorted(d for d in set(detectors) - set(DETECTORS)
+                     if not (model_path(d) and os.path.exists(model_path(d))))
     if unknown or not detectors:
         p.error("bilinmeyen dedektör: %s" % ", ".join(unknown))
     if args.poll_period <= 0 or args.repeats < 1 or args.bandwidth_mbit < 0:
@@ -97,7 +125,7 @@ def main(argv=None, runner=subprocess, sleep=time.sleep):
     extra = {"block_mode": args.block_mode, "poll_period": args.poll_period, "duration": args.duration,
              "bandwidth_mbit": args.bandwidth_mbit}
     runs_csv = os.path.join(args.out, "runs.csv")
-    runs = build(detectors, args.repeats, args.al)
+    runs = build(detectors, args.repeats, args.al, args.stress, args.exam)
     if args.only:
         rx = re.compile(args.only)
         runs = [r for r in runs if rx.search(collect.spec_label(r[0]))]
@@ -119,7 +147,8 @@ def main(argv=None, runner=subprocess, sleep=time.sleep):
                                    args.poll_period)
         try:
             row = collect.run_one(spec, args.out, runner=runner, sleep=sleep,
-                                  duration_override=args.duration, prefix=prefix, detector=det,
+                                  duration_override=args.duration, prefix=prefix,
+                                  detector=det.split("-")[0], model=model_path(det),
                                   poll_period=args.poll_period, block_mode=args.block_mode,
                                   bandwidth_mbit=args.bandwidth_mbit)
         except Exception as exc:   # saatler süren toplama tek hatada durmamalı

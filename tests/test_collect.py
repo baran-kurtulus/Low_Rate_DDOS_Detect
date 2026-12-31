@@ -162,13 +162,13 @@ class CollectTest(unittest.TestCase):
         out = buf.getvalue()
         self.assertNotIn("syn-pulse v1 r1", out)
         self.assertIn("syn-pulse v1 r2", out)
-        self.assertIn("43 koşu", out)
+        self.assertIn("51 koşu", out)
 
     def test_only_filter(self):
         buf = io.StringIO()
         with redirect_stdout(buf):
             collect.main(["--out", self.tmp, "--only", "^low-icmp", "--dry-run"])
-        self.assertIn("10 koşu", buf.getvalue())
+        self.assertIn("11 koşu", buf.getvalue())
 
     def test_detector_uses_ips_app_and_env(self):
         r = FakeRunner()

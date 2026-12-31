@@ -83,7 +83,9 @@ def run(sc, net, repo_dir, attack_log_path, results_dir, duration_override=None,
         # Tohum koşu başına değişir (seed_base, collect.py verir); varsayılan 0
         # ile eski davranış (i + 1) korunur.
         cmd = scenario_mod.client_cmd(repo_dir, legit["targets"], duration,
-                                      seed=seed_base + i + 1)
+                                      seed=seed_base + i + 1,
+                                      params=dict(legit.get("params") or {},
+                                                  **legit.get("client_params", {}).get(h, {})))
         procs.append(("client:%s" % h, hosts[h].popen(cmd)))
     _log("meşru istemciler başladı: %s" % ",".join(legit["clients"]))
     for j, h in enumerate(legit.get("attacker_clients", [])):

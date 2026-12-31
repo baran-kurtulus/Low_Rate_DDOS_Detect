@@ -42,6 +42,7 @@ import roles  # noqa: E402
 from evaluate import merge_episodes  # noqa: E402
 from label import ATTACK_PROTO, LABEL_MARGIN_S  # noqa: E402
 
+TARGET_LATENCY_S = 10.0    # başarı ölçütü
 OPEN_EVENTS = ("block", "renew", "drop_retry")
 
 
@@ -146,6 +147,13 @@ def live_scores(episodes, false_blocks, side):
     return tp, fp, fn, (2.0 * tp / total if total else None)
 
 
+def detector_label(cfg):
+    """Saklanan model sürümü (ml/models/<ad>/model.joblib) "ml-<ad>" olarak ayrılır."""
+    det = cfg.get("detector", "")
+    folder = os.path.basename(os.path.dirname(cfg.get("model") or ""))
+    return "%s-%s" % (det, folder) if det == "ml" and folder not in ("", "models") else det
+
+
 def analyze_run(run_dir):
     """(koşu satırı, saldırı satırları, yanlış engeller, yan etkiler)"""
     run_id = os.path.basename(os.path.normpath(run_dir))
@@ -172,10 +180,10 @@ def analyze_run(run_dir):
     side, related = side_blocks(events, eps, roles.ATTACKER_IPS)
     tp, fp, fn, f1 = live_scores(eps, fb, side)
     head = {"run_id": run_id, "scenario": sc.get("name", ""),
-            "detector": cfg.get("detector", ""), "block_mode": cfg.get("block_mode", "flow"),
+            "detector": detector_label(cfg), "block_mode": cfg.get("block_mode", "flow"),
             "poll_period": cfg.get("poll_period", 3.0)}
     row = dict(head, attacks=len(eps), blocked=sum(e["blocked"] for e in eps),
-               false_blocks=len(fb), false_block_keys=len({(e["ipv4_src"], e["ipv4_dst"],
+               blocked_in_target=_in_target(eps), false_blocks=len(fb), false_block_keys=len({(e["ipv4_src"], e["ipv4_dst"],
                                                            e["ip_proto"]) for e in fb}),
                side_blocks=len(side), related_blocks=len(related), drop_rejected=sum(e["event"] == "drop_rejected"
                                                         for e in events),
@@ -234,6 +242,10 @@ def _load_stats(run_dir):
             "max_table_flows": max(fl) if fl else None}
 
 
+def _in_target(eps):
+    return sum(e["latency_s"] is not None and e["latency_s"] < TARGET_LATENCY_S for e in eps)
+
+
 def aggregate(run_rows, episode_rows):
     """Dedektör × engelleme modu × T × senaryo: ortalama ve standart sapma (n >= 2)."""
     groups = {}
@@ -243,7 +255,8 @@ def aggregate(run_rows, episode_rows):
     for e in episode_rows:
         groups[(e["detector"], e.get("block_mode", "flow"), e["poll_period"],
                 e["scenario"])][1].append(e)
-    skip = {"run_id", "scenario", "detector", "block_mode", "poll_period", "attacks", "blocked"}
+    skip = {"run_id", "scenario", "detector", "block_mode", "poll_period", "attacks", "blocked",
+            "blocked_in_target"}
     metrics = []
     for r in run_rows:
         metrics += [c for c in r if c not in skip and c not in metrics]
@@ -251,7 +264,8 @@ def aggregate(run_rows, episode_rows):
     for k, (runs, eps) in sorted(groups.items()):
         row = {"detector": k[0], "block_mode": k[1], "poll_period": k[2], "scenario": k[3],
                "runs": len(runs),
-               "attacks": len(eps), "blocked": sum(e["blocked"] for e in eps)}
+               "attacks": len(eps), "blocked": sum(e["blocked"] for e in eps),
+               "blocked_in_target": _in_target(eps)}
         lat = [e["latency_s"] for e in eps if e["latency_s"] is not None]
         cols = [("latency_s", lat)] + [
             (c, [r[c] for r in runs if r.get(c) is not None]) for c in metrics]

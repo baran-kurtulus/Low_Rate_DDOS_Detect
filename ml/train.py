@@ -44,6 +44,7 @@ import preprocess  # noqa: E402
 import roles  # noqa: E402
 
 SELECT_MIN_F1 = 0.75
+TARGET_LATENCY_S = 10.0    # başarı ölçütü: saldırı başlangıcı -> engel
 HARD_RUN_MARK = "-al_r"
 DEFAULT_MODELS = "rf,xgb,dt,lr,knn,gnb,linsvc"
 
@@ -160,6 +161,7 @@ def evaluate_detector(name, predict_fn, score_fn, test_df, episodes_by_run):
     eps, fb = evaluate.episode_eval(test_df, pred, episodes_by_run, roles.ATTACKER_IPS,
                                     whitelist=roles.WHITELIST_IPS)
     row["episodes_blocked"] = "%d/%d" % (int(eps["blocked"].sum()), len(eps))
+    row["episodes_in_target"] = int((eps["latency_s"] < TARGET_LATENCY_S).sum())
     row["latency_median_s"] = float(eps["latency_s"].median()) if len(eps) else float("nan")
     row["latency_max_s"] = float(eps["latency_s"].max()) if len(eps) else float("nan")
     row["false_blocks"] = len(fb)
@@ -184,11 +186,14 @@ def _worst_f1(r):
 
 
 def select_model(results):
-    """Tüm testte ve zor koşularda macro_type_f1 >= SELECT_MIN_F1 olan ve hiç
-    yanlış engelleme yapmayanların en hızlısı. F1'i geçen ama hepsi yanlış
+    """Tüm testte ve zor koşularda macro_type_f1 >= SELECT_MIN_F1 olanlardan önce
+    en çok saldırıyı TARGET_LATENCY_S içinde yakalayanlar kalır (saldırı bittikten
+    sonra gelen tespit işe yaramaz); onların hiç yanlış engelleme yapmayan en hızlısı. F1'i geçen ama hepsi yanlış
     engelleyen durumda en az yanlış engelleyen (eşitlikte en hızlı); F1'i geçen
     yoksa en kötü durumu en iyi olan."""
     passing = [r for r in results if _worst_f1(r) >= SELECT_MIN_F1]
+    most = max((r.get("episodes_in_target", 0) for r in passing), default=0)
+    passing = [r for r in passing if r.get("episodes_in_target", 0) == most]
     ok = [r for r in passing if r.get("false_blocks", 0) == 0]
     if ok:
         return min(ok, key=lambda r: r["inference_ms"])["name"]
@@ -243,7 +248,12 @@ def main(argv=None):
     p.add_argument("--evaluate-only", action="store_true",
                    help="eğitme; kayıtlı eşikleri ve adayları yeniden değerlendir "
                         "(model dosyaları ve seçim değişmez)")
+    p.add_argument("--reselect", action="store_true",
+                   help="--evaluate-only ile: seçim kuralını kayıtlı adaylara yeniden "
+                        "uygula ve model.joblib'i değiştir")
     args = p.parse_args(argv)
+    if args.reselect and not args.evaluate_only:
+        p.error("--reselect yalnızca --evaluate-only ile")
 
     os.makedirs(os.path.join(args.out, "candidates"), exist_ok=True)
     os.makedirs(args.results, exist_ok=True)
@@ -289,10 +299,11 @@ def main(argv=None):
         ml_results.append({"name": name, "macro_type_f1": r["macro_type_f1"],
                            "hard_macro_type_f1": r["hard_macro_type_f1"],
                            "false_blocks": r["false_blocks"],
+                           "episodes_in_target": r["episodes_in_target"],
                            "inference_ms": r["inference_ms"]})
 
     selected = select_model(ml_results) if ml_results else None
-    if args.evaluate_only and selected:
+    if args.evaluate_only and selected and not args.reselect:
         kept = joblib.load(os.path.join(args.out, "model.joblib"))["name"]
         if kept != selected:
             print("UYARI: bu değerlendirmede %s seçilirdi; kayıtlı seçim %s korunuyor"
@@ -310,7 +321,7 @@ def main(argv=None):
     summary.reset_index().to_csv(os.path.join(args.results, "episode_summary.csv"), index=False)
     pd.concat(fb_all).to_csv(os.path.join(args.results, "false_blocks.csv"), index=False)
     if selected:
-        if not args.evaluate_only:
+        if not args.evaluate_only or args.reselect:
             shutil.copyfile(os.path.join(args.out, "candidates", "%s.joblib" % selected),
                             os.path.join(args.out, "model.joblib"))
         _plots(args.results, y_test, preds, scores, selected)

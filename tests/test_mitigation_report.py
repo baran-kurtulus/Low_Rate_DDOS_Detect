@@ -157,5 +157,18 @@ class SummarizeTest(unittest.TestCase):
         self.assertEqual([(f["ipv4_src"], f["ip_proto"]) for f in fb], [(LEGIT, 1)])
 
 
+@unittest.skipUnless(HAVE_PANDAS, "pandas yok (sistem Python'u)")
+class DetectorLabelTest(unittest.TestCase):
+    def test_named_model_versions_are_separate_groups(self):
+        import mitigation_report as mr
+        self.assertEqual(mr.detector_label({"detector": "ml", "model": "/r/ml/models/model.joblib"}), "ml")
+        self.assertEqual(mr.detector_label({"detector": "ml", "model": "/r/ml/models/v1/model.joblib"}), "ml-v1")
+        self.assertEqual(mr.detector_label({"detector": "none", "model": "/r/ml/models/v1/model.joblib"}), "none")
+
+    def test_only_detections_within_target_count(self):
+        import mitigation_report as mr
+        self.assertEqual(mr._in_target([{"latency_s": x} for x in (None, 0.0, 9.9, 10.0, 128.0)]), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

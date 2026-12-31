@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """H5 gözetimsiz veri toplama sürücüsü (sistem Python'u, root'suz).
 
-    python3 experiments/collect.py              # 44 koşunun tamamı (~9,3 saat)
+    python3 experiments/collect.py              # 52 koşunun tamamı (~11 saat)
     python3 experiments/collect.py --resume     # başarılı koşuları atla
     python3 experiments/collect.py --dry-run    # planı ve tahmini süreyi göster
     python3 experiments/collect.py --only '^syn-pulse'   # "<kind> <variant> r<n>" üzerinde regex
@@ -124,7 +124,7 @@ def _stop(proc, sig, timeout, name):
 
 def run_one(spec, out_root, runner=subprocess, sleep=time.sleep, now=time.time,
             duration_override=None, prefix="", detector=None, poll_period=None,
-            bandwidth_mbit=0, block_mode=None):
+            bandwidth_mbit=0, block_mode=None, model=None):
     sc = plan.scenario_dict(spec.kind, spec.variant)
     if bandwidth_mbit:
         sc["probe"]["bandwidth_mbit"] = bandwidth_mbit
@@ -148,6 +148,8 @@ def run_one(spec, out_root, runner=subprocess, sleep=time.sleep, now=time.time,
     app = COLLECTOR_APP
     if detector is not None:   # H8: canlı tespit ve engelleme
         env["LOWRATE_DETECTOR"] = detector
+        if model is not None:
+            env["LOWRATE_MODEL"] = model
         app = IPS_APP
     if poll_period is not None:
         env["LOWRATE_POLL_PERIOD"] = "%g" % poll_period

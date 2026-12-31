@@ -4,6 +4,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.join(HERE, "..", "experiments")]
@@ -59,6 +60,21 @@ class H9Test(unittest.TestCase):
             self.assertEqual(r.envs[0]["LOWRATE_BLOCK_MODE"], "flow")
             _, out = call(*base, "--block-mode", "port", "--resume", "--dry-run")
             self.assertIn("1 koşu", out)
+
+    def test_named_model_reaches_controller(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(h9, "model_path", lambda d: __file__ if d == "ml-v1" else None):
+            r = FakeRunner()
+            rc, _ = call("--out", tmp, "--repeats", "1", "--only", "^slow-udp test r1$",
+                         "--detectors", "ml-v1", runner=r, sleep=lambda s: None)
+            self.assertEqual(rc, 0)
+            self.assertEqual((r.envs[0]["LOWRATE_DETECTOR"], r.envs[0]["LOWRATE_MODEL"]),
+                             ("ml", __file__))
+            self.assertTrue(any(d.startswith("h9_ml-v1_T3_") for d in os.listdir(tmp)))
+
+    def test_missing_named_model_refused(self):
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            call("--detectors", "ml-yok", "--dry-run")
 
     def test_failed_run_repeated_and_exit_code(self):
         with tempfile.TemporaryDirectory() as tmp:
