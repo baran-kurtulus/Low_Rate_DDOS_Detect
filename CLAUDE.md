@@ -39,7 +39,7 @@ sudo ovs-ofctl -O OpenFlow13 dump-flows s1   # anahtarlayıcı kurallarını gö
 source .venv/bin/activate && LOWRATE_DETECTOR=ml ryu-manager controller/sdn_ips_controller.py
                                              # dedektör: ml | threshold_volume | threshold_flow | none; günlük <out_dir>/mitigation_log.csv
 # H5 veri toplama (sistem Python'u, root'suz; sudo'yu kendisi mutlak yollarla çağırır)
-python3 experiments/collect.py --dry-run     # plan ve tahmini süre (44 koşu: 31 + 13 "-al" ek koşu, ~9,3 saat)
+python3 experiments/collect.py --dry-run     # plan ve tahmini süre (52 koşu: 31 + 13 "-al" + 8 çeşitlendirilmiş, ~11 saat)
 python3 experiments/collect.py --pilot       # kısa deneme -> data/raw/pilot/
 python3 experiments/collect.py --resume      # tam toplama; başarılı koşuları atlar
 .venv/bin/python ml/build_features.py data/raw/<run_id> --check   # oynatma = canlı mı
@@ -56,6 +56,7 @@ python3 experiments/h9.py --dry-run
 python3 experiments/h9.py --resume            # yarıda kalırsa aynı komut; --poll-period 1 ile T karşılaştırması
 python3 experiments/h9.py --detectors ml --al --only test-al --block-mode port   # port kapatma karşılaştırması (flow ile de çalıştır)
 .venv/bin/python experiments/mitigation_report.py data/raw/h9/h9_* --csv experiments/results/h9/h9
+.venv/bin/python experiments/plots.py         # H9 grafikleri -> experiments/results/h9/fig_*.png; sonuçlar: docs/h9_sonuclari.md
 ```
 
 ## Depo yapısı
@@ -87,6 +88,7 @@ docs/        rapor, sunum, diyagramlar
 ### Makine öğrenmesi
 - IP adresi, port ve zaman damgası model girdisi olmaz; yalnızca etiketleme ve analizde kullanılır.
 - Train/test ayrımı koşu (run) veya zaman bazlıdır, rastgele satır bölme yapılmaz. Çapraz doğrulamada `GroupKFold` kullanılır.
+- Model v2 (Random Forest, `ml/models/v2/`) donduruldu; teslimden önce yeniden eğitme veya değiştirme. `train.py` `ml/models/model.joblib`'in üzerine yazar.
 - Ana metrik F1. Her model için çıkarım süresi de raporlanır.
 - Model, ölçekleyici ve öznitelik sırası tek bir `joblib` dosyasında birlikte kaydedilir.
 

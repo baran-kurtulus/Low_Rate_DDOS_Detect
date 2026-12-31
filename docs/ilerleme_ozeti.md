@@ -2,7 +2,9 @@
 
 **Proje:** SDN'de OpenFlow akış istatistikleri ve makine öğrenmesi ile düşük oranlı DDoS tespiti ve önlenmesi
 **Ekip:** Baran Kurtuluş · Umut Ramazan · Ahmet Eren Üçüncü
-**Tarih:** 15 Aralık 2026
+**Tarih:** 15 Aralık 2026; 31 Aralık 2026'da güncellendi
+
+> **Güncelleme:** Aşağıdaki 6–9. bölümler ilk modeli (v1, XGBoost, 44 koşu) anlatır. Kontrolcüdeki güncel model **v2 (Random Forest, 52 koşu)**; 9. haftanın tekrarlı deneyleri de bitti. Güncel sonuçlar: [h9_sonuclari.md](h9_sonuclari.md).
 
 İlk sunumda konuyu ve ana problemi anlatmıştık: düşük oranlı saldırılar hacim eşiğinin altında kalır, protokol durumunu ve anahtarlayıcının akış tablosunu tüketir. O sunumda ölçülmüş bir sonuç yoktu. Bu metin, o noktadan sonra ne yaptığımızı, hangi kararları neden aldığımızı ve şu an elimizde hangi ölçümlerin olduğunu anlatır.
 
@@ -10,11 +12,11 @@
 
 ## 1. Bir dakikalık özet
 
-- Sistem uçtan uca çalışıyor: Mininet ağı → saldırı ve meşru trafik → Ryu kontrolcüsünde 3 saniyelik istatistik toplama → öznitelik çıkarımı → XGBoost modeli → yalnızca saldırgan akışa DROP kuralı.
-- 10 haftalık plandaki 2.–8. haftaların işleri bitti. Kalanlar: tekrarlı uçtan uca deneyler ve grafikler (9. hafta), rapor ve final sunumu (10. hafta), literatür notları.
-- 44 koşudan (her biri 12 dakika, toplam ~9 saat) yaklaşık 2,8 milyon satırlık kendi veri setimizi topladık.
-- Ayrılmış 16 test koşusunda (45 saldırı bölümü) seçilen model (XGBoost) 45 saldırının 45'ini engelledi; en uzun gecikme 8,4 s, hiç meşru kaynak engellenmedi. Aynı testte hacim eşiği 45 saldırıdan yalnızca 3'ünü (hepsi volumetrik) yakaladı. Bu, ilk sunumdaki "eşik susar" iddiasının ölçülmüş karşılığı.
-- Canlı kontrolcüde dört düşük oranlı saldırının her biri 4,9–5,6 s içinde engellendi (her senaryo 1 tekrar; tekrarlı ölçüm 9. haftada yapılacak).
+- Sistem uçtan uca çalışıyor: Mininet ağı → saldırı ve meşru trafik → Ryu kontrolcüsünde 3 saniyelik istatistik toplama → öznitelik çıkarımı → Random Forest modeli (v2) → yalnızca saldırgan akışa DROP kuralı.
+- 10 haftalık plandaki 2.–9. haftaların işleri bitti. Kalanlar: rapor, final sunumu, demo videosu (10. hafta) ve literatür notları.
+- 52 koşudan (her biri 12 dakika) yaklaşık 3,1 milyon satırlık kendi veri setimizi topladık.
+- Canlı deneyde (T = 3 s, senaryo başına 3–5 tekrar) model v2 52 saldırının 52'sini engelledi; ortalama gecikme 4,2 s, en uzun 7,3 s, yanlış engel 0. Aynı ana senaryolarda hacim eşiği 40 saldırının 5'ini (hepsi volumetrik), akış eşiği 10'unu (hepsi tablo şişirme) engelledi.
+- **Bilinen sınır:** Eğitimde olmayan ayarlarla yapılan bağımsız sınavda 12 saldırının 12'si engellendi, ama ses görüşmesine benzeyen sürekli meşru UDP akışları da engellendi; canlı F1 0,50'de kaldı.
 
 ---
 
@@ -28,11 +30,11 @@
 | H4 | Meşru trafik, 4 düşük oranlı saldırı + volumetrik kontrol saldırısı, savunmasız etki ölçümü | Bitti |
 | H5 | İstatistik toplayıcı, öznitelikler, etiketleme, veri toplama | Bitti |
 | H6–H7 | Ön işleme, eşik dedektörleri, 7 model, karşılaştırma | Bitti (InSDN deneyi dahil: `docs/insdn_deneyi.md`) |
-| H8 | Canlı tespit ve otomatik engelleme yapan kontrolcü | Bitti, duman testleri yapıldı |
-| H9 | Tüm senaryo × dedektör kombinasyonları 5'er tekrar, grafikler | Sırada |
+| H8 | Canlı tespit ve otomatik engelleme yapan kontrolcü | Bitti |
+| H9 | Tüm senaryo × dedektör kombinasyonları 5'er tekrar, grafikler | Bitti: `docs/h9_sonuclari.md` |
 | H10 | IEEE raporu, final sunumu, demo videosu | Sırada |
 
-Kod GitHub'da; her modül ayrı dalda geliştirilip Pull Request ile `main`'e birleştirildi. 254 birim testi var ve geçiyor.
+Kod GitHub'da; her modül ayrı dalda geliştirilip Pull Request ile `main`'e birleştirildi. 277 birim testi var ve geçiyor.
 
 ---
 
@@ -192,29 +194,29 @@ Her koşuda canlı hesaplanan öznitelikler çevrimdışı yeniden üretimle bir
 
 ## 10. Başarı ölçütleri: şu anki durum
 
-| Ölçüt | Hedef | Şu an | Kaynak |
-|---|---|---|---|
-| 1. Düşük oranlı saldırıda F1 | ≥ %75 | Tür bazlı ortalama 0,947, zor koşularda 0,953; dört düşük oranlı türün her biri ≥ 0,96 | Çevrimdışı, 16 test koşusu, tek bölme |
-| 2. Saldırı başı → DROP | < 10 s | Çevrimdışı en uzun 8,4 s (45/45); canlıda 4,9–5,6 s | Canlı: her senaryo 1 tekrar |
-| 3. Meşru trafiğin normale dönmesi | Grafikle | Savunmasız etki ölçüldü; savunma açıkken toparlanma henüz ölçülmedi | 9. hafta |
+| Ölçüt | Hedef | Ölçülen (model v2, canlı) |
+|---|---|---|
+| 1. Düşük oranlı saldırıda F1 | ≥ %75 | Ana matris 1,00 (52/52, yanlış engel 0); bağımsız sınav 0,50 (12/12, 24 yanlış engel). Çevrimdışı tür bazlı ortalama 0,877 |
+| 2. Saldırı başı → DROP | < 10 s | Ana matris en uzun 7,3 s, sınav en uzun 7,1 s |
+| 3. Meşru trafiğin normale dönmesi | Grafikle | Tablo şişirmede yeni bağlantı süresi engelden önce 407 ms, sonra 45 ms (savunmasız: 1076 ms) |
+
+Ayrıntılar ve grafikler: [h9_sonuclari.md](h9_sonuclari.md).
 
 ---
 
 ## 11. Kalan işler
 
-1. **Tekrarlı uçtan uca deneyler (9. hafta).** Her senaryo × dedektör (savunmasız, hacim eşiği, akış eşiği, ML) en az 5 tekrar; ortalama ve standart sapma. Eşik dedektörleri ve volumetrik saldırı henüz canlı kontrolcüde denenmedi.
-2. **Toparlanma grafikleri.** Saldırı başlangıcı ve engelleme anı işaretli bağlantı kurma süresi, ping ve bant genişliği zaman serileri.
-3. **Ek karşılaştırmalar.** Sorgu periyodu T = 1, 3, 5 s (gecikme ve işlemci dengesi); akış bazlı engelleme ile port kapatmanın meşru kullanıcıya etkisi.
-4. **InSDN: literatür satırı.** Deney ve denetimleri bitti (`docs/insdn_deneyi.md`); InSDN makalesinde bildirilen skorlar ve bölme yöntemi okunup tabloya eklenecek.
-5. **Açık sorular.** Karar eşiği şu an 0,5; 0,6–0,7'nin yanlış pozitif ve gecikmeye etkisini ölçeceğiz. Satır F1'inin çapraz doğrulama katları arasındaki sapmasını raporlayacağız.
-6. **Rapor ve sunum.** IEEE formatında rapor, mimari diyagram, final sunumu ve yedek demo videosu.
+1. **Rapor ve sunum.** IEEE formatında rapor, mimari diyagram, final sunumu, demo videosu.
+2. **README ve teslim paketi.** Kurulum, tek komutla demo, küçük veri örneği (model v2 depoda).
+3. **Literatür.** Notlar ve InSDN makalesindeki skorlar ile bölme yöntemi (`docs/insdn_deneyi.md`).
+4. **Teslimden sonra, zaman kalırsa.** Sürekli meşru UDP'nin yanlış engellenmesi; yeni bir bağımsız sınav gerektirir.
 
 ---
 
 ## 12. Hocanın sorabileceği sorular ve kısa yanıtlar
 
-**F1 0,999 çok yüksek değil mi, sızıntı olabilir mi?**
-Rastgele satır bölmedik; ayrım koşu bazlı ve düşük oranlı saldırıların test parametreleri eğitimde yok (istisna: karışık ve volumetrik test koşuları, 45 bölümün 9'u, eğitim parametrelerini kullanır). Model test sonucuna bakılarak seçildiği için çevrimdışı skor biraz iyimser olabilir; yeni tohumlu 9. hafta koşuları daha bağımsız kanıt olacak. Yine de satır F1'i tablo şişirme satırlarının baskınlığıyla şişiyor. Bu yüzden her türe eşit ağırlık veren tür bazlı F1'e (0,947) bakıyoruz. Ayrıca bulduğumuz emülasyon izlerini (az akışlı saldırgan, farklı ICMP boyu) ek koşularla kırdık ve modeli ayrıca bu zor koşullarda ölçtük.
+**Canlı F1 1,00 çok yüksek değil mi, sızıntı olabilir mi?**
+Rastgele satır bölmedik; ayrım koşu bazlı. Ancak ana matristeki meşru trafik eğitimdekiyle aynı türden, bu yüzden 1,00 kolay koşulun sonucudur. Bunu sınamak için ayarlarını eğitimden önce sabitlediğimiz ayrı bir sınav yaptık: saldırıların hepsi yine engellendi, ama sürekli meşru UDP akışları da engellendi ve F1 0,50'ye düştü. İki sonucu birlikte bildiriyoruz.
 
 **Tablo dolunca neden kontrol kanalını da sınırladınız?**
 Sınır olmadan kuralı yazılamayan meşru paketleri kontrolcü kendisi iletiyordu ve saldırı etkisiz görünüyordu. Gerçek anahtarlayıcıda kontrolcüye giden yol anahtarlayıcı işlemcisiyle sınırlı; bunu 100 paket/s sınırıyla emüle ettik ve raporda böyle belirteceğiz.
@@ -226,7 +228,7 @@ Amaçları hacim eşiğinin altında kalarak hizmeti yavaşça meşgul etmek vey
 Ana kapsamda saldırganlar gerçek IP kullanıyor. IP tabanlı engel sahte IP'de işe yaramaz; bunu raporda sınır olarak yazacağız. Zaman kalırsa port–IP eşleşmesine dayanan bir kaynak IP denetimi (source guard) ekleyebiliriz.
 
 **Neden derin öğrenme değil?**
-Kontrolcü her 3 saniyede yüzlerce akışı sınıflandırıyor ve Ryu tek iş parçacıklı bir olay döngüsüyle çalışıyor; tahmin uzun sürerse tüm OpenFlow mesajları bekler. XGBoost 1000 satırı 3,1 ms'de sınıflandırıyor ve hedef F1'i fazlasıyla geçiyor.
+Kontrolcü her 3 saniyede yüzlerce akışı sınıflandırıyor ve Ryu tek iş parçacıklı bir olay döngüsüyle çalışıyor; tahmin uzun sürerse tüm OpenFlow mesajları bekler. Seçilen Random Forest çevrimdışı ölçümde 1000 satırı 7,8 ms'de sınıflandırıyor.
 
 **Neden InSDN ile eğitmediniz?**
 InSDN, CICFlowMeter ile paket yakalamadan çıkarılmış ~80 öznitelik içeriyor; bunlar OpenFlow sayaçlarıyla birebir eşleşmiyor ve veri setinde düşük oranlı saldırı sınıfı yok. Kontrolcüdeki modeli kendi verimizle eğittik; InSDN'i 9 ortak öznitelikle karşılaştırma için kullandık: InSDN ile eğitilen model bizim saldırılarımızı neredeyse hiç yakalayamadı (F1 ≈ 0). Bunun bir kısmı ölçüm farkından, bir kısmı InSDN'de tablo şişirme ve düşük oranlı ICMP gibi türlerin olmamasından gelebilir; ikisini kesin ayıramıyoruz.
