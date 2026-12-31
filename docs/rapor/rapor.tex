@@ -1,0 +1,305 @@
+% Derleme: XeLaTeX (Overleaf: Menu > Compiler > XeLaTeX) ya da `tectonic rapor.tex`.
+% Şekiller: .venv/bin/python experiments/plots.py --report docs/rapor/sekiller
+\documentclass[conference]{IEEEtran}
+\usepackage{fontspec}
+\setmainfont{texgyretermes}[Extension=.otf, UprightFont=*-regular, BoldFont=*-bold,
+  ItalicFont=*-italic, BoldItalicFont=*-bolditalic, Language=Turkish]
+\usepackage[turkish,shorthands=off]{babel}
+\usepackage{amsmath,graphicx,booktabs,cite,tikz,url}
+\usetikzlibrary{positioning,fit,arrows.meta}
+\graphicspath{{sekiller/}}
+\hyphenation{Open-Flow Mini-net Flow-Removed Packet-In}
+\newcommand{\kod}[1]{\textit{#1}}
+
+% Yazı tipinin küçük büyük harflerinde noktalı İ yok ("GIRIŞ" çıkıyor): kapalı.
+\let\scshape\relax
+\begin{document}
+\renewcommand{\IEEEkeywordsname}{Anahtar Kelimeler}
+
+\title{SDN'de OpenFlow Akış İstatistikleri ve Makine Öğrenmesi ile Düşük Oranlı DDoS Saldırılarının Gerçek Zamanlı Tespiti ve Önlenmesi}
+
+% TODO: üniversite, bölüm ve e-posta bilgilerini ekleyin.
+\author{\IEEEauthorblockN{Baran Kurtuluş, Umut Ramazan, Ahmet Eren Üçüncü}
+\IEEEauthorblockA{[Üniversite, Bölüm]\\Bilgisayar Ağları Dersi Dönem Projesi}}
+
+\maketitle
+
+\begin{abstract}
+Düşük oranlı DDoS saldırıları hacim eşiklerinin altında kalır ve yazılım tanımlı ağlarda (SDN) anahtarlayıcının akış tablosunu ve kontrol kanalını tüketebilir. Bu çalışmada, yalnızca OpenFlow istatistiklerinden 18 öznitelik çıkaran, akışları Random Forest ile sınıflandıran ve saldırgan akışa süreli DROP kuralı yazan bir Ryu kontrolcüsü geliştirildi. Sistem Mininet'te TCP SYN darbesi, akış tablosu şişirme, yavaş UDP ve düşük oranlı ICMP saldırılarıyla, 241 canlı koşuda sınandı. 3~s'lik sorgu periyodunda 52 saldırının tamamı yanlış engel olmadan, ortalama 4,2~s ve en çok 7,3~s içinde engellendi. Aynı senaryolarda hacim eşiği düşük oranlı saldırıların hiçbirini, akış eşiği yalnızca tablo şişirmeyi yakaladı. Eğitimde bulunmayan meşru davranışlarla yapılan bağımsız sınavda da bütün saldırılar engellendi; ancak sürekli meşru UDP akışları da engellendiği için F1 0,50'ye düştü. Sonuçlar yaklaşımın bilinen trafik koşullarında çalıştığını, genellemenin ise meşru trafiğin çeşitliliğiyle sınırlı olduğunu gösteriyor.
+\end{abstract}
+
+\begin{IEEEkeywords}
+yazılım tanımlı ağlar, OpenFlow, düşük oranlı DDoS, akış tablosu şişirme, makine öğrenmesi, saldırı önleme
+\end{IEEEkeywords}
+
+\section{Giriş}
+Yazılım tanımlı ağlarda kontrol düzlemi veri düzleminden ayrılır ve merkezi bir kontrolcüde toplanır \cite{kreutz}. Anahtarlayıcı, eşleşen kuralı olmayan paketi kontrolcüye sorar ve gelen kuralı sınırlı kapasiteli akış tablosuna yazar. Bu çalışma biçimi ağın merkezden izlenmesini kolaylaştırır, fakat akış tablosunu ve kontrol kanalını da saldırı hedefi yapar \cite{yan}.
+
+Hacimsel saldırılar trafik artışından fark edilebilir. Düşük oranlı saldırılarda bu işaret yoktur: Kuzmanovic ve Knightly, kısa ve seyrek darbelerin ortalama hızı düşük tutarak TCP akışlarını bozabildiğini göstermiştir \cite{kuzmanovic}. SDN'de ise saniyede birkaç yüz küçük paket, her biri yeni bir kural gerektirdiğinde akış tablosunu doldurabilir \cite{pascoal}.
+
+Bu çalışma şu soruyu ele alır: Yalnızca OpenFlow'un sunduğu sayaçlarla, paket içeriğine bakmadan, düşük oranlı saldırılar 10~s içinde tespit edilip meşru trafik kesilmeden durdurulabilir mi? Çalışmanın katkıları şunlardır:
+\begin{itemize}
+\item Akış, kaynak ve anahtarlayıcı düzeyindeki bilgiyi birleştiren ve eğitimde de canlı sistemde de aynı kodla hesaplanan bir öznitelik kümesi,
+\item saldırganın yalnızca hedefe giden trafiğini kesen, akış tablosu doluyken de uygulanabilen bir önleme yöntemi,
+\item iki eşik yöntemi ve savunmasız durumla karşılaştırmalı, tekrarlı canlı ölçümler,
+\item modelin eğitimde görmediği meşru davranışlarla yapılan ve sistemin sınırını gösteren ayrı bir sınav.
+\end{itemize}
+
+Başarı ölçütleri baştan belirlendi: düşük oranlı saldırılarda F1~$\geq$~0,75, saldırı başlangıcından DROP kuralına kadar geçen sürenin 10~s'nin altında olması ve engelden sonra meşru trafiğin normale dönmesi.
+
+\section{İlgili Çalışmalar}
+Braga vd. \cite{braga}, akış istatistiklerinden çıkarılan öznitelikleri öz düzenlemeli haritalarla sınıflandırarak taşma saldırılarını düşük ek yükle tespit etti. Meti vd. \cite{meti} SDN'de DDoS tespiti için makine öğrenmesi algoritmalarını inceledi. Liu vd. \cite{liu} entropi tabanlı ön tespiti PSO-BP sinir ağıyla, Novaes vd. \cite{novaes} ise LSTM ile bulanık mantığı birleştirdi; ikinci çalışma önleme adımını da içerir.
+
+Düşük oranlı saldırılara en yakın çalışma Pérez-Díaz vd.'nindir \cite{perez}. Yazarlar ONOS üzerinde ayrı bir saldırı tespit servisi kurmuş, altı modeli CIC DoS veri setiyle eğitmiş ve \%95 tespit oranı bildirmiştir. Pascoal vd. \cite{pascoal}, TCAM'i yavaşça tüketen saldırının hız tabanlı savunmaları aştığını göstermiş ve rastgele kural düşürmeye dayanan bir savunma önermiştir.
+
+Hazır veri setleri içinde InSDN \cite{insdn} SDN ortamında toplanmış olmasıyla öne çıkar, ancak düşük oranlı bir saldırı sınıfı içermez. Bu çalışma, tespiti kontrolcünün içinde ve doğrudan OpenFlow sayaçlarıyla yapması, saldırgan ile hedef arasındaki trafiği seçerek kesmesi ve yanlış engelleri canlı ortamda ayrı bir sınavla ölçmesi yönüyle bu çalışmaları tamamlar. Veri setleri ve ortamlar farklı olduğundan bildirilen oranlar doğrudan karşılaştırılamaz.
+
+\section{Sistem Tasarımı}
+
+\subsection{Ağ ve emülasyon sınırları}
+Ağ, Mininet \cite{mininet} üzerinde bir çekirdek (s1) ve üç kenar anahtarlayıcıdan (s2--s4) oluşan bir ağaçtır (Şekil~\ref{fig:mimari}). Bağlantılar 10~Mbit/s ve 5~ms gecikmelidir. Kurban (h1) ve ikinci sunucu (h2) s2'ye, iki saldırgan (h6, h9) s3 ve s4'e, beş meşru istemci üç kenar anahtarlayıcıya bağlıdır. Böylece her saldırgan, bağlantısını meşru istemcilerle paylaşır.
+
+Yazılımsal anahtarlayıcı Open vSwitch, donanımın iki sınırını kendiliğinden göstermez. Bu sınırlar ayarlarla taklit edildi:
+\begin{itemize}
+\item \textit{Akış tablosu:} Her tablo 1000 kuralla sınırlandı (\kod{flow\_limit}); tablo doluyken yeni kural reddedilir.
+\item \textit{Kontrol kanalı:} Kontrolcüye giden paketler anahtarlayıcı başına saniyede 100 ile sınırlandı (\kod{controller\_rate\_limit}).
+\end{itemize}
+İkinci sınırın gerekli olduğu ön deneylerde görüldü. Yalnızca tablo sınırı varken kontrolcü, kuralı yazılamayan meşru paketleri kendisi ilettiği için dolu tablo kullanıcıyı etkilemiyordu.
+
+\begin{figure}[!t]
+\centering
+\begin{tikzpicture}[font=\scriptsize, >={Stealth[length=1.6mm]},
+  b/.style={draw, rounded corners=1.5pt, align=center, minimum height=6.5mm, inner sep=2.5pt},
+  k/.style={b, minimum width=16.5mm}]
+\node[k] (t) {İstatistik\\toplama};
+\node[k, right=3mm of t] (f) {18\\öznitelik};
+\node[k, right=3mm of f] (d) {Random\\Forest};
+\node[k, right=3mm of d] (o) {Onay: 30 s'de\\2 tespit};
+\draw[->] (t)--(f); \draw[->] (f)--(d); \draw[->] (d)--(o);
+\node[draw=gray, dashed, fit=(t)(o), inner sep=1.8mm, label={[gray]above:Ryu kontrolcüsü}] (r) {};
+\node[b, below=13mm of f.south west, minimum width=13mm] (s1) at ([xshift=13mm]f.south west) {s1 (çekirdek)};
+\node[b, below=6mm of s1] (s2) {s2};
+\node[b, left=20mm of s2] (s3) {s3};
+\node[b, right=20mm of s2] (s4) {s4};
+\draw (s1)--(s2) (s1)--(s3) (s1)--(s4);
+\node[below=1.5mm of s3, align=center] {h4, h5: meşru\\\textbf{h6: saldırgan}};
+\node[below=1.5mm of s2, align=center] {\textbf{h1: kurban}\\h2: sunucu\\h3: meşru};
+\node[below=1.5mm of s4, align=center] {h7, h8: meşru\\\textbf{h9: saldırgan}};
+\draw[->] (s3.north) -- node[left, align=right, pos=.42] {FlowStats (3 s)\\FlowRemoved\\PacketIn} (s3.north |- r.south);
+\draw[->] (s4.north |- r.south) -- node[right, align=left, pos=.58] {DROP (kaynak,\\hedef, protokol)} (s4.north);
+\end{tikzpicture}
+\caption{Sistem mimarisi. İstatistikler dört anahtarlayıcının hepsinden toplanır; DROP kuralı saldırganın bağlı olduğu kenar anahtarlayıcıya yazılır.}
+\label{fig:mimari}
+\end{figure}
+
+\subsection{Telemetri}
+Kontrolcü Ryu 4.34 ve OpenFlow 1.3 ile yazıldı. TCP ve UDP kuralları kaynak ve hedef IP, protokol ve port beşlisiyle, ICMP kuralları IP çifti ve protokolle eşleşir. Port bilgisi eşlemede olmasaydı, hedef portu değiştiren tablo şişirme saldırısı yeni kural üretmezdi. Kurallar 10~s kullanılmazsa silinir.
+
+Kontrolcü her $T=3$~s'de akış istatistiklerini ister. SYN darbesi ve tablo şişirme akışları iki sorgu arasında silinebildiğinden, silinen kuralın son sayaçlarını taşıyan \kod{FlowRemoved} iletileri de işlenir. Bir akış yolundaki her anahtarlayıcıda görünür; tespitte yalnızca kaynağın bağlı olduğu kenar anahtarlayıcıdaki kayıt kullanılır.
+
+\subsection{Öznitelikler}
+Tablo~\ref{tab:oznitelik} öznitelikleri gösterir. Paket ve bayt hızları ilk okumada $c/t$, sonraki okumalarda $\Delta c/\Delta t$ ile hesaplanır; burada $c$ sayaç, $t$ kuralın süresidir. Böylece yeni bir akış için ikinci okuma beklenmez. Kaynak düzeyindeki öznitelikler gereklidir, çünkü SYN darbesinin veya tablo şişirmenin tek bir akışı sıradan bir bağlantı denemesine benzer. IP adresi, port numarası ve zaman damgası modele verilmez; aksi hâlde model saldırganın kimliğini ezberleyebilir.
+
+\begin{table}[!t]
+\caption{Model Öznitelikleri}
+\label{tab:oznitelik}
+\centering
+\begin{tabular}{@{}lp{6.3cm}@{}}
+\toprule
+Düzey & Öznitelikler \\
+\midrule
+Akış (10) & süre; paket/s; bayt/s; paket başına bayt; toplam paket; toplam bayt; TCP, UDP ve ICMP göstergeleri; kural silindi mi \\
+Kaynak (5) & açık akış sayısı; farklı hedef port sayısı; yeni akış hızı; en çok iki paketli akış oranı; çift yönlü akış oranı \\
+Anahtarlayıcı (3) & PacketIn hızı; tablo doluluğu; tabloda eşleşmeyen paket hızı \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Önleme}
+Tek bir tespit engelleme için yeterli sayılmaz. Bir (kaynak, hedef, protokol) üçlüsü son 30~s içinde iki kez saldırı olarak sınıflandırılırsa engellenir. Art arda iki pencere koşulu kullanılmadı, çünkü bu koşul darbeler arasındaki sessizlikte sıfırlanır.
+
+Engelleme iki adımdır: Önce saldırganın o hedefe giden kuralları silinir, sonra yüksek öncelikli, 60~s süreli DROP kuralı yazılır. Bu sıra tablo doluyken yeni kurala yer açar. Süre dolarken kuralın sayacı hâlâ artıyorsa engel yenilenir, artmıyorsa kalkar. Hedef IP'nin eşlemeye katılması saldırganın diğer hostlarla trafiğini korur. Kurban beyaz listededir; böylece saldırıya verdiği yanıtlar engellenmez.
+
+\section{Veri ve Model}
+
+\subsection{Trafik}
+Meşru istemciler HTTP istekleri, değişken hızda iperf3 oturumları, ping ve DNS benzeri UDP istekleri üretir. Saldırılar Tablo~\ref{tab:saldiri}'de verildi. Yüksek hızlı UDP taşması, eşik yöntemlerinin çalıştığını göstermek için kontrol senaryosu olarak eklendi. Yavaş UDP ve düşük oranlı ICMP ön ölçümlerde ağ başarımını değiştirmedi; bunlar tespit edilmesi gereken gizli saldırılar olarak ele alındı.
+
+\begin{table}[!t]
+\caption{Saldırılar ve Temel Parametreleri}
+\label{tab:saldiri}
+\centering
+\begin{tabular}{@{}lll@{}}
+\toprule
+Saldırı & Eğitim & Test \\
+\midrule
+SYN darbesi: SYN/s & 400 ve 1200 & 800 \\
+\quad darbe / sessizlik (s) & 0,5/5 ve 0,3/10 & 0,5/7 \\
+Tablo şişirme: yeni akış/s & 100 ve 300 & 200 \\
+Yavaş UDP: paket/s & 20 ve 10 & 14 \\
+Düşük oranlı ICMP: paket/s & 10 ve 5 & 7 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Veri seti}
+Her biri 12 dakikalık 52 koşudan 3,07 milyon satır toplandı. Aynı akışın ardışık okumaları birbirine benzediği için satırlar rastgele bölünmedi: 34 koşu eğitime, 18 koşu teste ayrıldı. Düşük oranlı saldırıların temel test parametreleri eğitimde yoktur; karışık ve hacimsel test koşuları ise eğitimdeki parametreleri kullanır.
+
+Veri toplama üç aşamada genişledi. İlk modeller iki emülasyon izini öğrenmişti: Saldırgan hostlar saldırı dışında trafik üretmiyordu ve ICMP saldırısının paket boyu ping'den farklıydı. Bu izler, saldırgana meşru trafik ekleyip paket boylarını eşitleyen koşularla kırıldı. Bu veriyle eğitilen ilk sürüm (v1, XGBoost) daha sonra sürekli UDP, sık ping ve az trafikli istemcileri saldırı saydı. İkinci sürüm (v2) için bu davranışları içeren sekiz koşu daha toplandı.
+
+\subsection{Eğitim ve seçim}
+Yedi model ve iki eşik yöntemi karşılaştırıldı. Hacim eşiği akışın paket veya bayt hızına, akış eşiği kaynağın akış sayısına veya yeni akış hızına bakar; sınırlar meşru eğitim satırlarının 99,9. yüzdeliğidir. Hiperparametreler, koşuya göre gruplanan çapraz doğrulamayla arandı. Tablo şişirme ve SYN darbesi satırları çok kalabalık olduğundan eğitimde seyreltildi ve her saldırı türüne eşit toplam ağırlık verildi.
+
+Satır düzeyindeki F1 kalabalık türlerin etkisinde kalır. Bu nedenle ana çevrimdışı metrik, her saldırı türü için ayrı hesaplanan F1'lerin ortalamasıdır (tür F1). Model seçiminde tür F1~$\geq$~0,75 koşulu, ardından 10~s içinde engellenen saldırı sayısı, sonra yanlış engel sayısı gözetildi. Tablo~\ref{tab:model}'e göre XGBoost'un tür F1'i daha yüksektir, fakat üç saldırıyı 10~s'den geç yakalamıştır. Bu yüzden 200 ağaçlı ve en çok 8 derinlikli Random Forest \cite{breiman} seçildi.
+
+\begin{table}[!t]
+\caption{Çevrimdışı Test Sonuçları (18 Koşu, 48 Saldırı, Tek Bölme)}
+\label{tab:model}
+\centering
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+Yöntem & Satır & Tür & $<$10 s & Yanlış & 1000 satır \\
+ & F1 & F1 & engel & engel & (ms) \\
+\midrule
+\textbf{Random Forest} & 0,999 & 0,877 & 48/48 & 4 & 7,8 \\
+XGBoost \cite{xgb} & 0,999 & 0,915 & 45/48 & 1 & 5,0 \\
+KNN & 0,999 & 0,739 & 48/48 & 4 & 44,0 \\
+Decision Tree & 0,993 & 0,472 & 48/48 & 272 & 0,6 \\
+Logistic Regression & 0,955 & 0,377 & 47/48 & 484 & 0,9 \\
+Linear SVM & 0,954 & 0,376 & 47/48 & 484 & 0,9 \\
+Gaussian NB & 0,846 & 0,192 & 14/48 & 283 & 0,6 \\
+Akış eşiği & 0,698 & 0,161 & 4/48 & 0 & $<$0,1 \\
+Hacim eşiği & 0,000 & 0,028 & 3/48 & 131 & $<$0,1 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Deney Düzeni}
+Her canlı koşu 260~s sürer: 60~s ısınma, saldırı ve toparlanma. Saldırılar 120~s, hacimsel UDP 60~s uygulanır. Ana matris yedi senaryodan oluşur: dört düşük oranlı saldırı, hacimsel UDP, üç saldırının art arda geldiği karışık senaryo ve yalnızca meşru trafik. Her senaryo savunmasız durumda, iki eşik yöntemiyle ve ML ile 3~s'lik periyotta beşer kez çalıştırıldı. Sorgu periyodu (1 ve 5~s) ve engelleme biçimi karşılaştırmaları üçer tekrarla yapıldı.
+
+Gecikme, saldırının başlangıç kaydı ile kontrolcünün DROP kuralını yazdığı an arasındaki farktır; ikisi de aynı makinenin saatini kullanır. Canlı F1'in birimi koşudaki (kaynak, hedef, protokol) üçlüsüdür: engellenen saldırı doğru pozitif, engellenmeyen saldırı yanlış negatif, saldırı dışı bir üçlünün engellenmesi yanlış pozitiftir. Meşru etki, saldırganla aynı anahtarlayıcıdaki bir istemcide saniyede bir yeni TCP bağlantısı, ping ve 1~Mbit/s'lik sabit TCP akışıyla ölçüldü.
+
+Bağımsız sınavda 8 senaryo üçer kez çalıştırıldı. Senaryoların ayarları v2 eğitilmeden önce sabitlendi ve sınav sonucuna bakılarak model değiştirilmedi.
+
+\section{Sonuçlar}
+
+\subsection{Tespit ve gecikme}
+Tablo~\ref{tab:tespit} ana matristeki sonuçları verir. Hacim eşiği yalnızca hacimsel saldırıyı, akış eşiği yalnızca tablo şişirmeyi engelledi; akış eşiğinin 10 engelinden 4'ü 10~s sınırını aştı. ML bütün saldırıları engelledi ve meşru istemcilere yanlış engel koymadı. Saldırganın aynı anda meşru trafik ürettiği 12 ek koşuyla birlikte ML 52 saldırının 52'sini engelledi (canlı F1~=~1,00). Gecikme ortalama 4,2~s, standart sapması 0,7~s, en büyük değeri 7,3~s'dir.
+
+\begin{table}[!t]
+\caption{Canlı Engellenen Saldırılar ($T=3$ s, 35'er Koşu)}
+\label{tab:tespit}
+\centering
+\begin{tabular}{@{}lccc@{}}
+\toprule
+ & Hacim eşiği & Akış eşiği & ML (v2) \\
+\midrule
+SYN darbesi & 0/10 & 0/10 & 10/10 \\
+Tablo şişirme & 0/10 & 10/10 & 10/10 \\
+Yavaş UDP & 0/10 & 0/10 & 10/10 \\
+Düşük oranlı ICMP & 0/5 & 0/5 & 5/5 \\
+Hacimsel UDP (kontrol) & 5/5 & 0/5 & 5/5 \\
+\midrule
+10 s içinde engellenen & 5/40 & 6/40 & 40/40 \\
+Yanlış engel (toplam) & 109 & 0 & 0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Meşru trafiğin toparlanması}
+Şekil~\ref{fig:baglanti} yeni TCP bağlantısı kurma süresini gösterir. Savunmasız ağda tablo şişirme bu süreyi saldırı boyunca 45~ms'den ortalama 1076~ms'ye çıkardı. ML açıkken süre engelden önceki kısa aralıkta 407~ms'ye yükseldi, engelden sonra 45~ms'ye döndü. SYN darbesi medyanı değiştirmedi, fakat savunmasız ağda saldırı süresince koşu başına ortalama 102,8 bağlantının 18,4'ü 100~ms'yi aştı. ML'de engelden sonra bu sayı 105,2 bağlantıda 2,6'ydı.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{baglanti}
+\caption{Yeni TCP bağlantısı kurma süresi (5 tekrar). Nokta tek ölçüm, çizgi 5~s'lik medyandır. Kesikli çizgiler saldırının başını ve sonunu, düz çizgi ortalama engelleme anını gösterir.}
+\label{fig:baglanti}
+\end{figure}
+
+Bu iki saldırı kurulu akışları etkilemedi: ping süresi yaklaşık 40~ms'de, ölçüm akışı 1~Mbit/s'de kaldı. Hacimsel saldırıda ise savunmasız ağda ölçüm akışı 29~kbit/s'ye düştü, ping süresi 122~ms'ye çıktı. ML'de engelden sonra bant genişliği 1~Mbit/s'ye, ping süresi 40~ms'ye döndü.
+
+\subsection{Kontrolcü yükü ve sorgu periyodu}
+Şekil~\ref{fig:yuk} tablo şişirme sırasındaki durumu gösterir. Savunmasız ağda tablo 1000 kurala dolarken ML'de tepe değer ortalama 491'de kaldı. ML normal çalışmada eşiklerden daha çok CPU kullanır (ortalama yaklaşık \%5), ancak saldırıyı erken kestiği için savunmasız durumda saldırı boyunca süren yükü önler. Tahminler sorgu döngüsü başına ortalama 98~ms sürdü.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{tablo_cpu}
+\caption{Tablo şişirmede en dolu tablodaki kural sayısı ve kontrolcünün CPU kullanımı (5 tekrarın medyanı; alan en az ve en çok değerdir).}
+\label{fig:yuk}
+\end{figure}
+
+Tablo~\ref{tab:periyot}'a göre bütün periyotlarda bütün saldırılar 10~s'nin altında engellendi. 1~s'lik sorgu gecikmeyi yarıdan aza indirirken CPU kullanımını artırdı. Model 3~s'lik veriyle eğitildiğinden diğer periyotlarda öznitelik dağılımı da değişir; sonuçlar bu kayıtla yorumlanmalıdır.
+
+\begin{table}[!t]
+\caption{Sorgu Periyodunun Etkisi (ML v2)}
+\label{tab:periyot}
+\centering
+\begin{tabular}{@{}cccccc@{}}
+\toprule
+$T$ (s) & Tekrar & Engellenen & Gecikme (s) & En uzun (s) & CPU (\%) \\
+\midrule
+1 & 3 & 24/24 & $1{,}9\pm0{,}4$ & 3,2 & 8,4 \\
+3 & 5 & 40/40 & $4{,}2\pm0{,}8$ & 7,3 & 4,9 \\
+5 & 3 & 24/24 & $6{,}2\pm0{,}2$ & 6,7 & 4,8 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Akış bazlı engel ve port kapatma}
+Saldırganın meşru trafik de ürettiği dört senaryoda iki engelleme biçimi 12'şer koşuyla karşılaştırıldı. Akış bazlı engelde saldırgan hostun kurban dışına açtığı meşru akışlar dakikada 24'ten 31'e çıktı; port kapatmada 24'ten 2'ye indi. Her portta tek host bulunduğundan bu ölçüm, aynı porttaki başka kullanıcıları değil, ele geçirilmiş bir hostun kendi meşru trafiğini temsil eder.
+
+\subsection{Bağımsız sınav}
+Sınavda v2 12 saldırının 12'sini en çok 7,1~s'de engelledi. Ancak saldırı içeren 12 koşuda 24 meşru üçlü de engellendi; bu koşullarda F1~=~$2\cdot12/(2\cdot12+24)=0{,}50$ olur ve hedefin altında kalır. v1 aynı koşularda 69 yanlış engelle 0,26 aldı.
+
+Şekil~\ref{fig:sinav} hataların kaynağını gösterir. v2, sık ping ve az trafikli istemci hatalarını giderdi. 24 koşudaki 39 yanlış engelin tamamı, ses görüşmesine benzeyen sürekli ve düşük hızlı UDP akışlarının bulunduğu senaryolarda ve UDP trafiğindedir.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{sinav}
+\caption{Bağımsız sınavda koşu başına yanlış engellenen (kaynak, hedef, protokol) üçlüleri. Sütun ortalama, nokta tek koşudur.}
+\label{fig:sinav}
+\end{figure}
+
+\subsection{InSDN ile karşılaştırma}
+Dokuz ortak öznitelikle iki veri seti arasında aktarım denendi. InSDN ile eğitilen modeller kendi verimizdeki saldırıları neredeyse hiç yakalayamadı (F1~$\leq$~0,002). Bunun ölçüm farkından mı, saldırı türlerinin farklı olmasından mı geldiği bu deneyle ayrılamaz.
+
+InSDN'in kendi içinde rastgele bölmeyle Random Forest 0,99 tür F1'i verdi; yalnızca eğitimde aynısı bulunmayan satırlar puanlanınca değer 0,83'e düştü. Yüksek skorun bir kısmı yinelenen kayıtlardan gelmektedir.
+% TODO: InSDN makalesinin (Elsayed vd., 2020) bildirdiği skorlar ve bölme yöntemi, tam metin okununca eklenecek.
+
+\section{Tartışma}
+Ana matristeki 1,00 ile sınavdaki 0,50 birlikte okunmalıdır. İlki, meşru trafiğin eğitimdekiyle aynı türden olduğu koşulu ölçer. İkincisi, veri setinde yeterince temsil edilmeyen meşru davranışın sistemi nasıl yanılttığını gösterir. Saldırı kaçırılmaması tek başına yeterli değildir; otomatik engelleme yapan bir sistemde yanlış engel doğrudan hizmet kesintisidir.
+
+Sürekli UDP hatası öznitelik kümesinin bir sınırına da işaret eder: Saniyede 10--20 küçük paket gönderen saldırı ile benzer hızdaki ses akışının sayaçları birbirine çok yakındır. Akışa yanıt gelip gelmediğini gösteren iki öznitelik çevrimdışı denendi, fakat sonucu değiştirmedi. Bu ayrım için daha uzun süreli davranış bilgisi veya hizmete özgü izin listeleri gerekebilir.
+
+Çalışmanın diğer sınırları şunlardır:
+\begin{itemize}
+\item Ağ emüle edildi; akış tablosu ve kontrol kanalı sınırları gerçek donanımda farklı davranabilir.
+\item Saldırganlar gerçek IP adreslerini kullandı. Sahte kaynak adresi, kaynak IP'ye dayalı engeli etkisiz bırakır.
+\item Tek kontrolcü ve küçük bir topoloji kullanıldı.
+\item Eğitimde bulunmayan bir saldırı türünün yakalanacağı garanti edilemez. v1 ile yapılan çevrimdışı denemede tablo şişirme veya düşük oranlı ICMP eğitimden çıkarıldığında o tür hiç yakalanmadı.
+\end{itemize}
+
+\section{Sonuç}
+Bu çalışmada düşük oranlı DDoS saldırılarını yalnızca OpenFlow istatistikleriyle tespit eden ve saldırgan akışı engelleyen bir SDN kontrolcüsü geliştirildi. Bilinen trafik koşullarında sistem üç başarı ölçütünü de karşıladı: F1 1,00, en uzun gecikme 7,3~s ve engelden sonra normale dönen meşru trafik. Eşik yöntemleri aynı saldırıların çoğunu kaçırdı. Yeni meşru davranışlarla yapılan sınavda gecikme hedefi korundu, F1 hedefi karşılanmadı.
+
+Gelecek çalışmada öncelik, sürekli meşru UDP akışlarını saldırıdan ayıracak öznitelikler ve bunların yeni bir bağımsız sınavla ölçülmesidir. Kaynak IP doğrulaması ve fiziksel anahtarlayıcıda sınama bunu izleyebilir. Kaynak kodu, model ve sonuç tabloları proje deposundadır \cite{repo}.
+
+\begin{thebibliography}{99}
+\bibitem{kreutz} D. Kreutz, F. M. V. Ramos, P. E. Veríssimo, C. E. Rothenberg, S. Azodolmolky, and S. Uhlig, ``Software-defined networking: A comprehensive survey,'' \textit{Proc. IEEE}, vol. 103, no. 1, pp. 14--76, Jan. 2015, doi: 10.1109/JPROC.2014.2371999.
+\bibitem{yan} Q. Yan, F. R. Yu, Q. Gong, and J. Li, ``Software-defined networking (SDN) and distributed denial of service (DDoS) attacks in cloud computing environments: A survey, some research issues, and challenges,'' \textit{IEEE Commun. Surveys Tuts.}, vol. 18, no. 1, pp. 602--622, 2016, doi: 10.1109/COMST.2015.2487361.
+\bibitem{kuzmanovic} A. Kuzmanovic and E. W. Knightly, ``Low-rate TCP-targeted denial of service attacks,'' in \textit{Proc. ACM SIGCOMM}, Aug. 2003, pp. 75--86, doi: 10.1145/863955.863966.
+\bibitem{pascoal} T. A. Pascoal, Y. G. Dantas, I. E. Fonseca, and V. Nigam, ``Slow TCAM exhaustion DDoS attack,'' in \textit{IFIP Advances in Information and Communication Technology}, 2017, pp. 17--31, doi: 10.1007/978-3-319-58469-0\_2.
+\bibitem{braga} R. Braga, E. Mota, and A. Passito, ``Lightweight DDoS flooding attack detection using NOX/OpenFlow,'' in \textit{Proc. IEEE Local Comput. Netw. Conf. (LCN)}, Oct. 2010, pp. 408--415, doi: 10.1109/LCN.2010.5735752.
+\bibitem{meti} N. Meti, D. G. Narayan, and V. P. Baligar, ``Detection of distributed denial of service attacks using machine learning algorithms in software defined networks,'' in \textit{Proc. Int. Conf. Adv. Comput., Commun. Informat. (ICACCI)}, Sep. 2017, pp. 1366--1371, doi: 10.1109/ICACCI.2017.8126031.
+\bibitem{liu} Z. Liu, Y. He, W. Wang, and B. Zhang, ``DDoS attack detection scheme based on entropy and PSO-BP neural network in SDN,'' \textit{China Commun.}, vol. 16, no. 7, pp. 144--155, Jul. 2019, doi: 10.23919/JCC.2019.07.012.
+\bibitem{novaes} M. P. Novaes, L. F. Carvalho, J. Lloret, and M. L. Proença, ``Long short-term memory and fuzzy logic for anomaly detection and mitigation in software-defined network environment,'' \textit{IEEE Access}, vol. 8, pp. 83765--83781, 2020, doi: 10.1109/ACCESS.2020.2992044.
+\bibitem{perez} J. A. Pérez-Díaz, I. A. Valdovinos, K.-K. R. Choo, and D. Zhu, ``A flexible SDN-based architecture for identifying and mitigating low-rate DDoS attacks using machine learning,'' \textit{IEEE Access}, vol. 8, pp. 155859--155872, 2020, doi: 10.1109/ACCESS.2020.3019330.
+\bibitem{insdn} M. S. Elsayed, N.-A. Le-Khac, and A. D. Jurcut, ``InSDN: A novel SDN intrusion dataset,'' \textit{IEEE Access}, vol. 8, pp. 165263--165284, 2020, doi: 10.1109/ACCESS.2020.3022633.
+\bibitem{mininet} B. Lantz, B. Heller, and N. McKeown, ``A network in a laptop: Rapid prototyping for software-defined networks,'' in \textit{Proc. 9th ACM SIGCOMM Workshop Hot Topics Netw. (HotNets)}, Oct. 2010, pp. 1--6, doi: 10.1145/1868447.1868466.
+\bibitem{breiman} L. Breiman, ``Random forests,'' \textit{Mach. Learn.}, vol. 45, no. 1, pp. 5--32, Oct. 2001, doi: 10.1023/A:1010933404324.
+\bibitem{xgb} T. Chen and C. Guestrin, ``XGBoost: A scalable tree boosting system,'' in \textit{Proc. 22nd ACM SIGKDD Int. Conf. Knowl. Discovery Data Mining}, Aug. 2016, pp. 785--794, doi: 10.1145/2939672.2939785.
+\bibitem{repo} \raggedright B. Kurtuluş, U. Ramazan, and A. E. Üçüncü, ``Low\_Rate\_DDOS\_Detect,'' GitHub, 2026. [Online]. Available: \url{https://github.com/baran-kurtulus/Low_Rate_DDOS_Detect}
+\end{thebibliography}
+
+\end{document}

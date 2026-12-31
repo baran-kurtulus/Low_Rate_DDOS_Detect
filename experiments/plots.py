@@ -2,6 +2,7 @@
 """H9 grafikleri: özet CSV'lerden ve ham koşulardan (PNG).
 
     .venv/bin/python experiments/plots.py          # experiments/results/h9/fig_*.png
+    .venv/bin/python experiments/plots.py --report docs/rapor/sekiller   # rapor (PDF, tek sütun)
 
 Önce mitigation_report.py --csv çalışmış olmalı. Zaman serileri ham koşu
 dizinlerini (data/raw/h9) ister; yoksa yalnızca CSV grafikleri çizilir.
@@ -132,7 +133,7 @@ def setup():
         "axes.spines.right": False, "axes.grid": True, "axes.grid.axis": "y",
         "grid.color": GRID, "grid.linewidth": 0.8, "axes.axisbelow": True,
         "axes.titlesize": 9.5, "axes.titlelocation": "left", "legend.frameon": False,
-        "figure.dpi": 100, "savefig.dpi": 200, "lines.solid_capstyle": "round"})
+        "figure.dpi": 100, "lines.linewidth": 2, "savefig.dpi": 200, "lines.solid_capstyle": "round"})
     return plt
 
 
@@ -201,6 +202,7 @@ def fig_latency(plt, out, episodes):
 
 
 def _line(ax, series, det, width, dots=False):
+    import matplotlib
     b = binned(series, width)
     x = [r[0] for r in b]
     if dots:
@@ -210,7 +212,7 @@ def _line(ax, series, det, width, dots=False):
                        lw=0)
     else:
         ax.fill_between(x, [r[2] for r in b], [r[3] for r in b], color=COLOR[det], alpha=.15, lw=0)
-    ax.plot(x, [r[1] for r in b], color=COLOR[det], lw=2, label=NAME[det])
+    ax.plot(x, [r[1] for r in b], color=COLOR[det], lw=matplotlib.rcParams["lines.linewidth"], label=NAME[det])
 
 
 def _marks(ax, runs, text=False):
@@ -251,6 +253,63 @@ def fig_recovery(plt, out, name, title, data):
     h, lab = axes[0].get_legend_handles_labels()
     fig.legend(h, lab, loc="upper right", ncol=2, bbox_to_anchor=(.9, .985))
     save(plt, fig, out, name)
+
+
+def fig_report(plt, out, flood, syn, exam):
+    """IEEE raporu için 3,5 inçlik tek sütun şekiller (PDF)."""
+    plt.rcParams.update({"font.size": 7, "axes.titlesize": 7, "lines.linewidth": 1.3,
+                         "pdf.fonttype": 42, "font.family": "sans-serif"})
+
+    def done(fig, name):
+        path = os.path.join(out, name + ".pdf")
+        fig.savefig(path, bbox_inches="tight", pad_inches=.02, metadata={"CreationDate": None})
+        plt.close(fig)
+        print("yazıldı:", path)
+
+    def legend(fig, ax, y):
+        fig.legend(*ax.get_legend_handles_labels(), loc="lower center", ncol=3,
+                   bbox_to_anchor=(.5, y))
+
+    fig, axes = plt.subplots(2, 1, figsize=(3.4, 2.7), sharex=True, gridspec_kw={"hspace": .3})
+    for ax, data, title in zip(axes, (flood, syn), ("Tablo şişirme", "SYN darbesi")):
+        for det in ("none", "ml-v2"):
+            _line(ax, [r["connect"] for r in data[det]], det, 5, dots=True)
+        _marks(ax, data["ml-v2"])
+        ax.set_yscale("log")
+        ax.set_yticks([50, 100, 1000], ["50", "100", "1000"])
+        ax.minorticks_off()
+        ax.set_title(title)
+        ax.set_ylabel("bağlantı süresi (ms)")
+    axes[1].set_xlabel("saldırı başlangıcından itibaren süre (s)")
+    legend(fig, axes[0], -.1)
+    done(fig, "baglanti")
+
+    fig, axes = plt.subplots(2, 1, figsize=(3.4, 2.7), sharex=True, gridspec_kw={"hspace": .2})
+    for ax, key in zip(axes, ("table", "cpu")):
+        for det in ("none", "threshold_flow", "ml-v2"):
+            _line(ax, [r[key] for r in flood[det]], det, 3)
+        _marks(ax, flood["ml-v2"])
+        ax.set_ylim(bottom=0)
+    axes[0].set_ylabel("tablodaki kural")
+    axes[1].set_ylabel("kontrolcü CPU (%)")
+    axes[1].set_xlabel("saldırı başlangıcından itibaren süre (s)")
+    legend(fig, axes[0], -.1)
+    done(fig, "tablo_cpu")
+
+    sc = [("legit_only_y-stream", "sürekli\nUDP"), ("legit_only_y-mix", "karışık"),
+          ("legit_only_y-ping", "sık\nping"), ("legit_only_y-quiet", "sessiz\nistemci"),
+          ("", "karışık +\nsaldırı")]
+    fig, ax = plt.subplots(figsize=(3.4, 1.8))
+    _bars(ax, [[[float(r["fp"]) for r in exam if r["detector"] == d and
+                 (r["scenario"] == s if s else int(r["attacks"]) > 0)] for s, _n in sc]
+               for d in ("ml-v1", "ml-v2")], [AXIS, COLOR["ml-v2"]],
+          [NAME["ml-v1"], NAME["ml-v2"]], [n for _s, n in sc], 1)
+    for t in ax.texts:
+        t.set_fontsize(6.5)
+    ax.set_ylabel("yanlış engel / koşu")
+    ax.set_ylim(0, 10.5)
+    ax.legend(loc="upper right", ncol=2)
+    done(fig, "sinav")
 
 
 def fig_load(plt, out, data):
@@ -350,10 +409,18 @@ def main(argv=None):
     p.add_argument("--raw", default=os.path.join(REPO_DIR, "data", "raw", "h9"))
     p.add_argument("--results", default=os.path.join(res, "h9"))
     p.add_argument("--models", default=os.path.join(res, "ml", "model_comparison.csv"))
+    p.add_argument("--report", metavar="DIR", help="yalnızca rapor şekillerini bu dizine yaz")
     args = p.parse_args(argv)
     out = args.results
     episodes = read_csv(os.path.join(out, "h9_episodes.csv"))
     plt = setup()
+    if args.report:
+        os.makedirs(args.report, exist_ok=True)
+        flood = {d: load_runs(args.raw, "table-flood_test", d, episodes)
+                 for d in ("none", "threshold_flow", "ml-v2")}
+        syn = {d: load_runs(args.raw, "syn-pulse_test", d, episodes) for d in ("none", "ml-v2")}
+        fig_report(plt, args.report, flood, syn, read_csv(os.path.join(out, "exam_runs.csv")))
+        return
     fig_detection(plt, out, episodes)
     fig_latency(plt, out, episodes)
     fig_port(plt, out, read_csv(os.path.join(out, "h9_runs.csv")))

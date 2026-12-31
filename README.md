@@ -18,7 +18,7 @@ Sınavda modelin eğitimde görmediği ayarlar kullanıldı. **Bilinen sınır:*
 
 ![Dedektörlere göre engellenen saldırılar](experiments/results/h9/fig_detection.png)
 
-Bütün ölçümler, grafikler ve sınırlar: [docs/h9_sonuclari.md](docs/h9_sonuclari.md)
+Bütün ölçümler, grafikler ve sınırlar: [docs/h9_sonuclari.md](docs/h9_sonuclari.md). Rapor taslağı: [docs/rapor/rapor.pdf](docs/rapor/rapor.pdf)
 
 ## Mimari
 
