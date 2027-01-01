@@ -13,6 +13,8 @@ Ortam değişkenleri (stats_collector'ınkilere ek olarak):
     LOWRATE_RENEW_WINDOW    DROP sayacı bu kadar s içinde arttıysa yenile (10)
     LOWRATE_BLOCK_MODE      flow (varsayılan) | port. port yalnızca H9 karşılaştırma
                             deneyi içindir: saldırganın portundan giren her şey düşer.
+    LOWRATE_REPLY_GATE      1: kurbandan yanıt alan düşük hızlı UDP engellenmez, alarm
+                            verilir (ips_core.ReplyGate); varsayılan 0
 
 Spec: docs/superpowers/specs/2026-12-14-h8-ips-kontrolcu-design.md. Telemetri ve
 öznitelikler stats_collector ile aynıdır; karar mantığı ips_core'dadır. Poll
@@ -42,7 +44,7 @@ import roles  # noqa: E402
 from base_switch import (PRIORITY_DROP, delete_host_mod, delete_source_mod,  # noqa: E402
                          drop_mod, drop_port_mod)
 from detectors import MLDetector, load_thresholds  # noqa: E402
-from ips_core import Block, IPSCore  # noqa: E402
+from ips_core import Block, IPSCore, ReplyGate  # noqa: E402
 from stats_collector import POLL_PERIOD, StatsCollector  # noqa: E402
 
 DETECTORS = ("ml", "threshold_volume", "threshold_flow", "none")
@@ -59,8 +61,11 @@ def load_config(environ):
     if mode not in BLOCK_MODES:
         raise ValueError("bilinmeyen engelleme modu %r; seçenekler: %s"
                          % (mode, ", ".join(BLOCK_MODES)))
+    gate = environ.get("LOWRATE_REPLY_GATE", "0")
+    if gate not in ("0", "1"):
+        raise ValueError("LOWRATE_REPLY_GATE 0 ya da 1 olmalı: %r" % gate)
     models = os.path.join(REPO_DIR, "ml", "models")
-    return {"detector": det, "block_mode": mode,
+    return {"detector": det, "block_mode": mode, "reply_gate": gate == "1",
             "model": environ.get("LOWRATE_MODEL", os.path.join(models, "model.joblib")),
             "thresholds": environ.get("LOWRATE_THRESHOLDS",
                                       os.path.join(models, "thresholds.json")),
@@ -97,7 +102,9 @@ class SDNIPSController(StatsCollector):
         self.detector = make_detector(self.cfg)   # model bir kez yüklenir
         self.ips = IPSCore(self.detector, self.cfg["detector"], roles.WHITELIST_IPS,
                            self.cfg["window_s"], self.cfg["min_detections"],
-                           self.cfg["renew_window_s"])
+                           self.cfg["renew_window_s"],
+                           ReplyGate() if self.cfg["reply_gate"] else None)
+        self.core.extractor.reply_columns = self.cfg["reply_gate"]
         self._removed_buf = []
         self._drop_xids = {}     # (dpid, xid) -> (src, dst, proto)
         self._rejected = set()   # DROP'u reddedilen anahtarlar; sonraki tick'te yeniden denenir

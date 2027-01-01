@@ -124,7 +124,7 @@ def _stop(proc, sig, timeout, name):
 
 def run_one(spec, out_root, runner=subprocess, sleep=time.sleep, now=time.time,
             duration_override=None, prefix="", detector=None, poll_period=None,
-            bandwidth_mbit=0, block_mode=None, model=None):
+            bandwidth_mbit=0, block_mode=None, model=None, reply_gate=None):
     sc = plan.scenario_dict(spec.kind, spec.variant)
     if bandwidth_mbit:
         sc["probe"]["bandwidth_mbit"] = bandwidth_mbit
@@ -155,6 +155,8 @@ def run_one(spec, out_root, runner=subprocess, sleep=time.sleep, now=time.time,
         env["LOWRATE_POLL_PERIOD"] = "%g" % poll_period
     if block_mode is not None:
         env["LOWRATE_BLOCK_MODE"] = block_mode
+    if reply_gate is not None:
+        env["LOWRATE_REPLY_GATE"] = "1" if reply_gate else "0"
     with open(os.path.join(out_dir, "ryu.log"), "w") as ryu_log, \
             open(os.path.join(out_dir, "run.log"), "w") as run_log:
         ryu = runner.Popen([RYU_MANAGER, app], env=env, cwd=REPO_DIR,

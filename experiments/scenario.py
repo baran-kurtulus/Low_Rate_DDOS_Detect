@@ -18,6 +18,7 @@ Senaryo biçimi (YAML), traffic/scenarios/ altında. Örnek:
       targets: [h1, h2]    # meşru trafiğin hedef sunucuları
       params: {http_mean_gap: 1}  # isteğe bağlı: traffic_generator.DEFAULTS üzerine
       client_params: {h3: {ping_interval: 0.5}}  # isteğe bağlı: istemciye özel
+    link_loss: {h1: 10}    # isteğe bağlı: hostun çıkışında paket kaybı, yüzde
     probe:                 # savunmasız etki ölçümü (isteğe bağlı)
       client: h4           # saldırganla aynı anahtarlayıcıda olmalı
       target: h1
@@ -83,6 +84,7 @@ def validate_scenario(data, source="<veri>"):
     sc.setdefault("legit", {})
     sc.setdefault("attacks", [])
     sc.setdefault("probe", None)
+    sc.setdefault("link_loss", {})
 
     duration = sc["duration"]
     if not isinstance(duration, (int, float)) or duration <= 0:
@@ -92,6 +94,10 @@ def validate_scenario(data, source="<veri>"):
     if not isinstance(crl, int) or (crl != 0 and crl < 100):
         raise ScenarioError("%s: controller_rate_limit 0 (kapalı) veya >= 100 "
                             "olmalı (OVS alt sınırı)" % source)
+
+    for h, pct in sc["link_loss"].items():
+        if h not in roles.HOSTS or not isinstance(pct, (int, float)) or not 0 < pct <= 50:
+            raise ScenarioError("%s: link_loss geçersiz: %r: %r" % (source, h, pct))
 
     legit = sc["legit"] or {}
     clients = list(legit.get("clients", []))

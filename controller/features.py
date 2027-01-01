@@ -44,6 +44,13 @@ CONTEXT_COLUMNS = ["src_flow_count", "src_distinct_dports", "src_new_flow_rate",
                    "src_single_pkt_ratio", "src_bidir_ratio", "sw_packet_in_rate",
                    "sw_table_occupancy", "sw_table_miss_rate"]
 FEATURE_COLUMNS = FLOW_COLUMNS + CONTEXT_COLUMNS
+# Model girdisi DEĞİLDİR; yalnızca ips_core.ReplyGate kullanır. Satırlara
+# FeatureExtractor.reply_columns = True iken eklenir, diske yazılmaz.
+#   flow_has_reply  aynı anahtarlayıcıda ters 5'li kural var mı (0/1)
+#   reply_ratio     ters akış pps / akış pps (en çok REPLY_RATIO_MAX); akış o
+#                   sorguda paket göndermediyse (sessizlik) son bilinen değer
+REPLY_COLUMNS = ["flow_has_reply", "reply_ratio"]
+REPLY_RATIO_MAX = 10.0
 
 
 def duration_s(rec):
@@ -89,6 +96,9 @@ class FeatureExtractor(object):
         self._prev_poll = {}       # dpid -> (ts, packet_in_total)
         self._prev_miss = {}       # dpid -> (ts, süre, paket, bayt)
         self._snapshot = {}        # (dpid, src) -> bağlam öznitelikleri
+        self.reply_columns = False
+        self._both = {}            # dpid -> _prev gibi, ama iki yönün akışları
+        self._reply = {}           # dpid -> {flow_key: (flow_has_reply, reply_ratio)}
         self._unseen_removed = {}  # (dpid, src) -> hiç okunmadan silinen akış sayısı
 
     # ------------------------------------------------------------------ olaylar
@@ -122,6 +132,8 @@ class FeatureExtractor(object):
                             rec["byte_count"])
             by_src.setdefault(rec["ipv4_src"], []).append((rec, pps, bps, first))
         self._prev[dpid] = new_mem
+        if self.reply_columns:
+            self._update_reply(ts, dpid, ip_flows)
 
         rows = []
         for src, items in by_src.items():
@@ -148,9 +160,28 @@ class FeatureExtractor(object):
             self._unseen_removed[k] = self._unseen_removed.get(k, 0) + 1
         pps, bps, _first = _rates(prev, ts, flow)
         ctx = self._snapshot.get((dpid, flow["ipv4_src"])) or _zero_context()
-        return self._row(ts, dpid, "removed", flow, pps, bps, 1, ctx)
+        row = self._row(ts, dpid, "removed", flow, pps, bps, 1, ctx)
+        self._reply.get(dpid, {}).pop(key, None)
+        return row
 
     # ---------------------------------------------------------------- yardımcı
+    def _update_reply(self, ts, dpid, ip_flows):
+        """Her akışın ters yöndeki akışa göre yanıt oranı (bkz. REPLY_COLUMNS)."""
+        old, last = self._both.get(dpid, {}), self._reply.get(dpid, {})
+        mem, pps, out = {}, {}, {}
+        for rec in ip_flows:
+            k = flow_key(dpid, rec)
+            pps[k] = _rates(old.get(k), ts, rec)[0]
+            mem[k] = (ts, duration_s(rec), rec["packet_count"], rec["byte_count"])
+        for k, fwd in pps.items():
+            rev = pps.get((k[0], k[2], k[1], k[3], k[5], k[4]))
+            if fwd > 0:
+                out[k] = (int(rev is not None),
+                          min(rev / fwd, REPLY_RATIO_MAX) if rev else 0.0)
+            else:
+                out[k] = last.get(k, (int(rev is not None), 0.0))
+        self._both[dpid], self._reply[dpid] = mem, out
+
     def _switch_context(self, ts, dpid, flows, switch, prev_poll, dt):
         if prev_poll is None:
             pin_rate = 0.0
@@ -192,4 +223,7 @@ class FeatureExtractor(object):
                "proto_tcp": int(proto == TCP), "proto_udp": int(proto == UDP),
                "proto_icmp": int(proto == ICMP), "is_removed": is_removed}
         row.update(ctx)
+        if self.reply_columns:
+            row["flow_has_reply"], row["reply_ratio"] = self._reply.get(dpid, {}).get(
+                flow_key(dpid, rec), (0, 0.0))
         return row

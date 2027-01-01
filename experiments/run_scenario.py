@@ -42,6 +42,15 @@ def run(sc, net, repo_dir, attack_log_path, results_dir, duration_override=None,
     legit = sc["legit"]
     procs = []  # (ad, Popen)
 
+    for h, pct in sc["link_loss"].items():
+        intf = hosts[h].defaultIntf()
+        intf.config(bw=roles.LINK_BW_MBIT, delay=roles.LINK_DELAY,
+                    max_queue_size=roles.LINK_MAX_QUEUE, loss=pct)
+        qdisc = hosts[h].cmd("tc qdisc show dev %s" % intf).strip()
+        if "loss %g%%" % pct not in qdisc:
+            raise RuntimeError("paket kaybı uygulanamadı: %s: %s" % (h, qdisc))
+        _log("paket kaybı: %s çıkışı %%%g" % (h, pct))
+
     # 1. Sunucu hizmetleri (legit.targets).
     for h in legit["targets"]:
         node = hosts[h]

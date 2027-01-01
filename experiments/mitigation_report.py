@@ -59,6 +59,38 @@ def read_events(path):
     return sorted(out, key=lambda e: e["ts"])
 
 
+def read_alerts(path):
+    """UDP yanıt kontrolünün alarmları (ips_core.ReplyGate); engel değildir."""
+    if not os.path.exists(path):
+        return []
+    with open(path, newline="") as fh:
+        return [{"ts": float(r["ts"]), "ipv4_src": r["ipv4_src"], "ipv4_dst": r["ipv4_dst"],
+                 "ip_proto": int(r["ip_proto"])}
+                for r in csv.DictReader(fh) if r["event"] == "alert"]
+
+
+def mark_outcomes(episodes, alerts, margin=LABEL_MARGIN_S):
+    """outcome: blocked | alert (yalnızca alarm) | missed. F1'de alarm kaçırma sayılır."""
+    for e in episodes:
+        end = (e["end_ts"] if e["end_ts"] is not None else float("inf")) + margin
+        hit = any((a["ipv4_src"], a["ipv4_dst"], a["ip_proto"])
+                  == (e["attacker_ip"], e["target_ip"], e["ip_proto"])
+                  and e["start_ts"] <= a["ts"] <= end for a in alerts)
+        e["outcome"] = "blocked" if e["blocked"] else "alert" if hit else "missed"
+
+
+def legit_keys(run_dir):
+    """Koşuda görülen meşru (kaynak, hedef, protokol) üçlüleri; yanlış engel
+    oranının paydası. Saldırgandan kurbana giden her şey dışarıdadır."""
+    out = set()
+    for r in rs.read_rows(os.path.join(run_dir, rs.FEATURES_LIVE)):
+        src, dst = r["ipv4_src"], r["ipv4_dst"]
+        if src not in roles.WHITELIST_IPS and not (src in roles.ATTACKER_IPS
+                                                   and dst == roles.VICTIM_IP):
+            out.add((src, dst, int(r["ip_proto"])))
+    return out
+
+
 def _accepted(events):
     """Tek anahtarın olayları: hemen ardından reddedilen kurulumlar çıkarılır."""
     out = []
@@ -151,7 +183,8 @@ def detector_label(cfg):
     """Saklanan model sürümü (ml/models/<ad>/model.joblib) "ml-<ad>" olarak ayrılır."""
     det = cfg.get("detector", "")
     folder = os.path.basename(os.path.dirname(cfg.get("model") or ""))
-    return "%s-%s" % (det, folder) if det == "ml" and folder not in ("", "models") else det
+    name = "%s-%s" % (det, folder) if det == "ml" and folder not in ("", "models") else det
+    return name + "+gate" if cfg.get("reply_gate") else name
 
 
 def analyze_run(run_dir):
@@ -179,6 +212,11 @@ def analyze_run(run_dir):
     events = read_events(m)
     side, related = side_blocks(events, eps, roles.ATTACKER_IPS)
     tp, fp, fn, f1 = live_scores(eps, fb, side)
+    alerts = read_alerts(m)
+    mark_outcomes(eps, alerts)
+    legit = legit_keys(run_dir)
+    wrong = {(e["ipv4_src"], e["ipv4_dst"], e["ip_proto"]) for e in fb + side}
+    warned = {(a["ipv4_src"], a["ipv4_dst"], a["ip_proto"]) for a in alerts}
     head = {"run_id": run_id, "scenario": sc.get("name", ""),
             "detector": detector_label(cfg), "block_mode": cfg.get("block_mode", "flow"),
             "poll_period": cfg.get("poll_period", 3.0)}
@@ -187,7 +225,13 @@ def analyze_run(run_dir):
                                                            e["ip_proto"]) for e in fb}),
                side_blocks=len(side), related_blocks=len(related), drop_rejected=sum(e["event"] == "drop_rejected"
                                                         for e in events),
-               tp=tp, fp=fp, fn=fn, live_f1=f1)
+               tp=tp, fp=fp, fn=fn, live_f1=f1,
+               alert_only=sum(e["outcome"] == "alert" for e in eps),
+               missed=sum(e["outcome"] == "missed" for e in eps),
+               legit_keys=len(legit | wrong), legit_blocked=len(wrong),
+               legit_udp_keys=sum(k[2] == 17 for k in legit | wrong),
+               legit_udp_blocked=sum(k[2] == 17 for k in wrong),
+               legit_alerted=len(warned & legit))
     # Ölçüm akışları (TCP, ICMP) engellendiyse probe değerleri saldırı etkisi değildir.
     pr = sc.get("probe")
     row["probe_blocked"] = int(bool(pr) and any(

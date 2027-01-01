@@ -13,6 +13,7 @@ import random
 from collections import namedtuple
 
 import diverse_plan
+import hard_plan
 import stress_plan
 
 RUN_DURATION = 720
@@ -102,6 +103,8 @@ def scenario_dict(kind, variant):
         return sc
     if (kind, variant) in diverse_plan.ALL:
         return diverse_plan.apply(scenario_dict(kind, "v1" + AL_SUFFIX), kind, variant)
+    if (kind, variant) in hard_plan.ALL:
+        return hard_plan.apply(scenario_dict(kind, "v1" + AL_SUFFIX), kind, variant)
     if (kind, variant) in stress_plan.STRESS:
         return stress_plan.apply(scenario_dict(kind, "v1"), kind, variant)
     sc = {"name": "%s_%s" % (kind, variant),

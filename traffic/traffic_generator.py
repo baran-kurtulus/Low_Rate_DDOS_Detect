@@ -37,6 +37,7 @@ import time
 HTTP_PORT = 80
 IPERF_PORT = 5201
 UDP_PORT = 53  # DNS benzeri kısa UDP istekleri için
+SINK_PORT = 5004  # dinler ama yanıt vermez (tek yönlü ses/yayın alıcısı gibi)
 WWW_DIR = "/tmp/lowrate_www"
 
 # İstemci davranışı için varsayılan parametreler (saniye, Mbit/s).
@@ -52,6 +53,9 @@ DEFAULTS = dict(
     http_parallel=1,         # her HTTP turunda aynı anda açılan bağlantı (tarayıcı gibi)
     stream_pps=0,            # > 0: sürekli, iki yönlü düşük hızlı UDP akışı (ses gibi)
     stream_len=160,          # akış paketinin veri baytı (20 ms'lik G.711 ses paketi)
+    stream_port=UDP_PORT,    # SINK_PORT: akış yanıtsız kalır (tek yönlü)
+    stream_on=0,             # > 0: konuşma ve sessizlik dilimlerinin ortalama
+    stream_off=0,            #      süreleri (s); sessizlikte paket gönderilmez
 )
 DNS_QUERY_LEN = (30, 60)     # bayt; gerçek DNS sorgularına yakın
 DNS_REPLY_EXTRA = (40, 200)  # yanıt sorgudan bu kadar büyük (DNS yanıtı gibi)
@@ -125,6 +129,8 @@ def run_server():
     # dinliyordu, yanıt dönmüyordu).
     udp_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     udp_sock.bind(("0.0.0.0", UDP_PORT))
+    sink = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sink.bind(("0.0.0.0", SINK_PORT))   # okunmaz; port açık olduğu için ICMP hatası dönmez
     udp_stop = threading.Event()
     udp_thread = threading.Thread(target=udp_echo_serve, args=(udp_sock, udp_stop),
                                   daemon=True)
@@ -145,6 +151,7 @@ def run_server():
         udp_stop.set()
         udp_thread.join(2)
         udp_sock.close()
+        sink.close()
         for p in procs:
             p.terminate()
         for p in procs:
@@ -177,12 +184,16 @@ def _http_burst(target, n):
         t.join()
 
 
-def udp_stream(target, pps, deadline, size=160, port=None, clock=time.time, sleep=time.sleep):
-    """Sabit kaynak portlu, sürekli UDP akışı; sunucu her pakete yanıt döner."""
+def udp_stream(target, pps, deadline, size=160, port=None, clock=time.time, sleep=time.sleep,
+               on_s=0, off_s=0):
+    """Sabit kaynak portlu, sürekli UDP akışı; yankı sunucusu her pakete yanıt döner.
+    on_s ve off_s > 0 ise üstel dağılımlı konuşma ve sessizlik dilimleri."""
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     s.setblocking(False)
     s.connect((target, UDP_PORT if port is None else port))
-    start, sent = clock(), 0
+    start, sent, total = clock(), 0, 0
+    talk = on_s > 0 and off_s > 0
+    talk_end = start + random.expovariate(1.0 / on_s) if talk else float("inf")
     try:
         while clock() < deadline:
             try:
@@ -192,10 +203,15 @@ def udp_stream(target, pps, deadline, size=160, port=None, clock=time.time, slee
             except OSError:
                 pass
             sent += 1
+            total += 1
             sleep(max(0.0, start + sent / float(pps) - clock()))
+            if clock() >= talk_end:
+                sleep(min(random.expovariate(1.0 / off_s), max(0.0, deadline - clock())))
+                start, sent = clock(), 0
+                talk_end = start + random.expovariate(1.0 / on_s)
     finally:
         s.close()
-    return sent
+    return total
 
 
 def _iperf_session(target, cfg):
@@ -232,7 +248,10 @@ def run_client(targets, duration, cfg, seed=None):
     if cfg.get("stream_pps", 0) > 0:
         threading.Thread(target=udp_stream, daemon=True,
                          args=(targets[0], cfg["stream_pps"], deadline,
-                               cfg.get("stream_len", 160))).start()
+                               cfg.get("stream_len", 160),
+                               int(cfg.get("stream_port", UDP_PORT))),
+                         kwargs={"on_s": cfg.get("stream_on", 0),
+                                 "off_s": cfg.get("stream_off", 0)}).start()
     next_http = time.time() + random.expovariate(1.0 / cfg["http_mean_gap"])
     next_iperf = time.time() + random.expovariate(1.0 / cfg["iperf_mean_gap"])
     next_dns = time.time() + random.expovariate(1.0 / cfg["dns_mean_gap"])

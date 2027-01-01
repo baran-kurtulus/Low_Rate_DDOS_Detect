@@ -129,6 +129,31 @@ class SummarizeTest(unittest.TestCase):
         row, eps, fb, _ = mr.analyze_run(self.tmp)
         self.assertEqual((row["false_blocks"], len(eps), len(fb)), (1, 0, 1))
 
+    def test_alert_is_not_a_block_and_legit_rate(self):
+        import json
+        import mitigation_report as mr
+        self.write([(1000, 1120, "slow_udp")],
+                   [(1006, "alert", ATT, 17), (1010, "block", LEGIT, 17),
+                    (1011, "alert", LEGIT, 1)])
+        with open(os.path.join(self.tmp, "ips_config.json"), "w") as fh:
+            json.dump({"detector": "ml", "reply_gate": True,
+                       "model": "/r/ml/models/v2/model.joblib"}, fh)
+        import raw_schema
+        raw_schema.append_rows(os.path.join(self.tmp, raw_schema.FEATURES_LIVE),
+                               ["ipv4_src", "ipv4_dst", "ip_proto"],
+                               [{"ipv4_src": s, "ipv4_dst": d, "ip_proto": p} for s, d, p in
+                                ((LEGIT, VICTIM, 17), (LEGIT, VICTIM, 17), (LEGIT, VICTIM, 1),
+                                 (ATT, OTHER, 6), (ATT, VICTIM, 17), (VICTIM, LEGIT, 17))])
+        from unittest import mock
+        with mock.patch.object(mr.roles, "ATTACKER_IPS", frozenset({ATT})):
+            row, eps, _, _ = mr.analyze_run(self.tmp)
+        self.assertEqual(row["detector"], "ml-v2+gate")
+        self.assertEqual(eps[0]["outcome"], "alert")
+        self.assertEqual((row["blocked"], row["alert_only"], row["missed"], row["fn"]),
+                         (0, 1, 0, 1))
+        self.assertEqual((row["legit_keys"], row["legit_blocked"], row["legit_udp_keys"],
+                          row["legit_udp_blocked"], row["legit_alerted"]), (3, 1, 1, 1, 1))
+
     def test_port_mode_block_covers_other_protocol_attack(self):
         import mitigation_report as mr
         self.write([(1000, 1100, "syn_pulse"), (1050, 1120, "slow_udp")],
