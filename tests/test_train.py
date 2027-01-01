@@ -160,6 +160,38 @@ class TrainMainTest(unittest.TestCase):
             self.assertTrue(os.path.exists(os.path.join(out, "thresholds.json")))
             self.assertTrue(os.path.exists(os.path.join(res, "per_type_f1.csv")))
 
+            # iki veri dosyası, iki kök, davranış ağırlığı, çıkarılan koşu, karşılaştırma modeli
+            data2 = os.path.join(tmp, "v3.csv.gz")
+            extra = pd.DataFrame(synth_run("tr3", "train", rng) + synth_run("te2", "test", rng))
+            extra[cols].to_csv(data2, index=False)
+            args = ["--data", data, data2, "--out", os.path.join(tmp, "m3"), "--results", res,
+                    "--models", "dt", "--search-rows", "500", "--weights", "behavior",
+                    "--drop-train", "^tr1$", "--baseline", os.path.join(out, "model.joblib")]
+            raw2 = os.path.join(tmp, "raw2")
+            with self.assertRaises(SystemExit):      # te2'nin dizini yok
+                train.main(args + ["--raw", raw])
+            os.makedirs(os.path.join(raw2, "te2"))
+            self.assertEqual(train.main(args + ["--raw", raw, raw2]), 0)
+            comp = pd.read_csv(os.path.join(res, "model_comparison.csv"))
+            self.assertIn("baseline", set(comp["detector"]))
+            self.assertEqual(comp.loc[comp["selected"], "detector"].tolist(), ["dt"])
+
+    def test_late_detection_counts_as_missed_in_episode_f1(self):
+        import train
+        df = pd.DataFrame(synth_run("te1", "test", np.random.default_rng(0)))
+        ep = [{"start_ts": 1040.0, "end_ts": 1160.0, "attacker_ip": H6, "n_parts": 1,
+               "target_ip": "10.0.0.1", "attack_type": "syn_pulse", "params": ""}]
+        for first_ts, want in ((1040.0, 1.0), (1070.0, 0.0)):
+            hit = ((df["label"] == 1) & (df["ts"] >= first_ts)).to_numpy().astype(int)
+            row = train.evaluate_detector("x", lambda X: hit, None, df, {"te1": ep})[0]
+            self.assertEqual(row["episodes_blocked"], "1/1")
+            self.assertAlmostEqual(row["episode_f1"], want)
+
+    def test_episode_f1(self):
+        import train
+        self.assertAlmostEqual(train.episode_f1(12, 12, 24), 0.5)
+        self.assertAlmostEqual(train.episode_f1(15, 21, 10), 30 / 46.0)
+
 
 if __name__ == "__main__":
     unittest.main()

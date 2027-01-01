@@ -15,6 +15,7 @@ from collections import namedtuple
 import diverse_plan
 import hard_plan
 import stress_plan
+import v3_plan
 
 RUN_DURATION = 720
 WINDOW_STARTS = (60, 270, 480)
@@ -105,6 +106,8 @@ def scenario_dict(kind, variant):
         return diverse_plan.apply(scenario_dict(kind, "v1" + AL_SUFFIX), kind, variant)
     if (kind, variant) in hard_plan.ALL:
         return hard_plan.apply(scenario_dict(kind, "v1" + AL_SUFFIX), kind, variant)
+    if (kind, variant) in v3_plan.RUNS:
+        return v3_plan.apply(scenario_dict(kind, "v1" + AL_SUFFIX), kind, variant)
     if (kind, variant) in stress_plan.STRESS:
         return stress_plan.apply(scenario_dict(kind, "v1"), kind, variant)
     sc = {"name": "%s_%s" % (kind, variant),
@@ -159,3 +162,8 @@ def build_runs(shuffle_seed=0):
             for i, (k, v, r, s) in enumerate(ordered)]
     random.Random(shuffle_seed).shuffle(runs)
     return runs
+
+
+def build_v3_runs():
+    """Model v3 ek toplaması (v3_plan.py); ana 52 koşuluk listeden ayrıdır."""
+    return [RunSpec(*r) for r in v3_plan.ordered_runs()]

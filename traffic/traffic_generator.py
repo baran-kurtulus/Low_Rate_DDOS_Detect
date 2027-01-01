@@ -37,6 +37,7 @@ import time
 HTTP_PORT = 80
 IPERF_PORT = 5201
 UDP_PORT = 53  # DNS benzeri kısa UDP istekleri için
+VOICE_PORT = 16384  # ses/RTP yankısı: aynı boyutta yanıt (iki yönlü görüşme)
 SINK_PORT = 5004  # dinler ama yanıt vermez (tek yönlü ses/yayın alıcısı gibi)
 WWW_DIR = "/tmp/lowrate_www"
 
@@ -71,8 +72,9 @@ def _make_index():
         fh.write(os.urandom(256 * 1024))
 
 
-def udp_echo_serve(sock, stop):
+def udp_echo_serve(sock, stop, reply_extra=DNS_REPLY_EXTRA):
     """DNS benzeri yanıt: gelen her sorguya sorgudan büyük bir yanıt döner.
+    reply_extra=(0, 0) ise yanıt aynı boyuttadır (ses yankısı).
 
     Meşru düşük hızlı UDP trafiği (karar 16 bağlamı): bu olmadan meşru UDP
     yalnızca iperf3'ten ibaret kalır ve model düşük hızlı her UDP akışını
@@ -86,7 +88,7 @@ def udp_echo_serve(sock, stop):
             continue
         except OSError:
             break
-        extra = os.urandom(random.randint(*DNS_REPLY_EXTRA))
+        extra = os.urandom(random.randint(*reply_extra))
         try:
             sock.sendto(data + extra, addr)
         except OSError:
@@ -129,12 +131,17 @@ def run_server():
     # dinliyordu, yanıt dönmüyordu).
     udp_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     udp_sock.bind(("0.0.0.0", UDP_PORT))
+    voice_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    voice_sock.bind(("0.0.0.0", VOICE_PORT))
     sink = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sink.bind(("0.0.0.0", SINK_PORT))   # okunmaz; port açık olduğu için ICMP hatası dönmez
     udp_stop = threading.Event()
     udp_thread = threading.Thread(target=udp_echo_serve, args=(udp_sock, udp_stop),
                                   daemon=True)
     udp_thread.start()
+    voice_thread = threading.Thread(target=udp_echo_serve, args=(voice_sock, udp_stop, (0, 0)),
+                                    daemon=True)
+    voice_thread.start()
 
     print("server: HTTP:%d iperf3:%d UDP:%d açık" % (HTTP_PORT, IPERF_PORT, UDP_PORT),
           flush=True)
@@ -150,7 +157,9 @@ def run_server():
     finally:
         udp_stop.set()
         udp_thread.join(2)
+        voice_thread.join(2)
         udp_sock.close()
+        voice_sock.close()
         sink.close()
         for p in procs:
             p.terminate()

@@ -77,6 +77,35 @@ class PreprocessTest(unittest.TestCase):
         self.assertAlmostEqual(w[(df["label"] == 1).to_numpy()].sum(),
                                w[(df["label"] == 0).to_numpy()].sum())
 
+    def test_behavior_weights_balance_legit_groups(self):
+        rows = make_rows("r1", 400, 0) + make_rows("r1", 30, 0) + make_rows("r1", 10, 0) \
+            + make_rows("r1", 20, 0) + make_rows("r1", 5, 1, "slow_udp")
+        df = pd.DataFrame(rows)
+        df["ip_proto"] = [6] * 400 + [1] * 30 + [17] * 35
+        df["duration_s"] = [1.0] * 430 + [60.0] * 10 + [2.0] * 20 + [60.0] * 5
+        df["pps"] = 15.0
+        w = self.pp.sample_weights(df, "behavior")
+        sums = [w[a:b].sum() for a, b in ((0, 400), (400, 430), (430, 440), (440, 460))]
+        for v in sums:
+            self.assertAlmostEqual(v, 460 / 4.0)
+        self.assertAlmostEqual(w[460:].sum(), 460.0)
+        with self.assertRaises(ValueError):
+            self.pp.sample_weights(df, "yok")
+
+    def test_load_dataset_joins_files(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            paths = []
+            for i, t in enumerate(("slow_udp", "low_icmp")):
+                df = pd.DataFrame(make_rows("r%d" % i, 4, 1, t))
+                df["ipv4_dst"], df["ip_proto"] = "10.0.0.1", 17
+                paths.append(os.path.join(d, "%d.csv.gz" % i))
+                df.to_csv(paths[-1], index=False)
+            out = self.pp.load_dataset(paths)
+            self.assertEqual(len(out), 8)
+            self.assertEqual(set(out["run_id"].astype(str)), {"r0", "r1"})
+            self.assertEqual(len(self.pp.load_dataset(paths[0])), 4)
+
     def test_split_frames_and_xy(self):
         df = pd.DataFrame(make_rows("r1", 100, 1, "syn_pulse") + make_rows("r1", 10, 0)
                           + make_rows("t1", 100, 1, "syn_pulse", split="test")

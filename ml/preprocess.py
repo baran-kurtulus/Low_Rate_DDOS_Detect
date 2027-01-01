@@ -31,15 +31,16 @@ DEFAULT_DATASET = os.path.join(REPO_DIR, "data", "processed", "dataset.csv.gz")
 
 
 def load_dataset(path=DEFAULT_DATASET, chunksize=200000):
-    """Parça parça okunur, metin sütunları category'ye çevrilir: 2,1 milyon
+    """path tek dosya veya dosya listesi olabilir. Parça parça okunur, metin sütunları category'ye çevrilir: 2,1 milyon
     satır tek seferde okunursa ayrıştırma tepe belleği VM'yi zorlar."""
     chunks = []
-    for ch in pd.read_csv(path, usecols=KEY_COLUMNS + FEATURE_COLUMNS + LABEL_COLUMNS,
-                          dtype={c: str for c in _CATEGORICAL}, chunksize=chunksize):
-        ch["attack_type"] = ch["attack_type"].fillna("")
-        for c in _CATEGORICAL:
-            ch[c] = ch[c].astype("category")
-        chunks.append(ch)
+    for one in ([path] if isinstance(path, str) else path):
+        for ch in pd.read_csv(one, usecols=KEY_COLUMNS + FEATURE_COLUMNS + LABEL_COLUMNS,
+                              dtype={c: str for c in _CATEGORICAL}, chunksize=chunksize):
+            ch["attack_type"] = ch["attack_type"].fillna("")
+            for c in _CATEGORICAL:
+                ch[c] = ch[c].astype("category")
+            chunks.append(ch)
     for c in _CATEGORICAL:
         cats = sorted(set().union(*(set(ch[c].cat.categories) for ch in chunks)))
         for ch in chunks:
@@ -59,7 +60,28 @@ def downsample(df, types=DENSE_TYPES, frac=0.2, seed=0):
     return pd.concat([df[~dense], sampled]).sort_index()
 
 
-def sample_weights(df):
+WEIGHT_MODES = ("type", "behavior")
+STREAM_MIN_S, STREAM_MAX_PPS = 12.0, 200.0   # uzun ve yavaş UDP: ses benzeri akış
+
+
+def _balance_legit(df, w, legit):
+    """Meşru toplamı değişmez; TCP, ICMP, kısa UDP ve uzun UDP eşit pay alır.
+    Aksi hâlde az sayıdaki ses satırı saldırı ağırlığının altında kaybolur."""
+    proto = df["ip_proto"].to_numpy()
+    stream = ((df["duration_s"] > STREAM_MIN_S) & (df["pps"] < STREAM_MAX_PPS)).to_numpy()
+    group = np.select([proto == 6, proto == 1, stream], [0, 1, 2], default=3)
+    present = np.unique(group[legit])
+    total = w[legit].sum()
+    for g in present:
+        m = legit & (group == g)
+        w[m] = total / len(present) / m.sum()
+
+
+def sample_weights(df, mode="type"):
+    """type: saldırı türleri eşit, meşru satırlar eşit (v1, v2).
+    behavior: ayrıca meşru davranış grupları eşit toplam ağırlık alır."""
+    if mode not in WEIGHT_MODES:
+        raise ValueError("bilinmeyen ağırlık modu: %r" % (mode,))
     label = df["label"].to_numpy()
     atype = df["attack_type"].astype(str).to_numpy()
     w = np.zeros(len(df), dtype=float)
@@ -67,6 +89,8 @@ def sample_weights(df):
     n_legit = int(legit.sum())
     if n_legit:
         w[legit] = 1.0
+        if mode == "behavior":
+            _balance_legit(df, w, legit)
     present = [t for t in ATTACK_TYPES if ((label == 1) & (atype == t)).any()]
     # Saldırı toplamı = meşru toplamı (meşru yoksa satır sayısı kadar).
     attack_total = float(n_legit) if n_legit else float((label == 1).sum())

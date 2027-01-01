@@ -5,6 +5,7 @@
     python3 experiments/collect.py --resume     # başarılı koşuları atla
     python3 experiments/collect.py --dry-run    # planı ve tahmini süreyi göster
     python3 experiments/collect.py --only '^syn-pulse'   # "<kind> <variant> r<n>" üzerinde regex
+    python3 experiments/collect.py --plan v3    # model v3 ek toplaması -> data/raw/v3/
     python3 experiments/collect.py --pilot      # kısa karışık deneme (data/raw/pilot/)
 
 Her koşu: sudo mn -c -> Ryu (stats_collector) başlat -> run_scenario.py (sudo)
@@ -226,6 +227,8 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--out", default=os.path.join(REPO_DIR, "data", "raw"))
+    p.add_argument("--plan", choices=("h5", "v3"), default="h5",
+                   help="v3: model v3 ek toplaması (v3_plan.py), varsayılan çıktı data/raw/v3")
     p.add_argument("--resume", action="store_true")
     p.add_argument("--only", default=None)
     p.add_argument("--dry-run", action="store_true")
@@ -234,15 +237,18 @@ def main(argv=None):
     p.add_argument("--detector", choices=DETECTORS, default=None,
                    help="verilirse Ryu uygulaması sdn_ips_controller (canlı engelleme)")
     args = p.parse_args(argv)
+    if args.plan == "v3" and args.out == p.get_default("out"):
+        args.out = os.path.join(args.out, "v3")
 
-    if (args.detector and not args.pilot
+    if (args.detector and not args.pilot and args.plan == "v3") or (
+            args.detector and not args.pilot
             and os.path.realpath(args.out) == os.path.realpath(p.get_default("out"))):
         p.error("--detector ile koşular eğitim verisine (data/raw) yazılamaz; "
                 "experiments/h9.py kullanın ya da --out verin")
     if args.pilot and not args.only:
         specs = [PILOT_SPEC]
     else:
-        specs = plan.build_runs()
+        specs = plan.build_v3_runs() if args.plan == "v3" else plan.build_runs()
         if args.resume and not args.pilot:
             done = done_keys(os.path.join(args.out, "runs.csv"))
             specs = [s for s in specs if (s.kind, s.variant, s.repeat) not in done]

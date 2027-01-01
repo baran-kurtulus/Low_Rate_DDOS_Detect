@@ -97,32 +97,32 @@ def _search_sample(train_df, rows, seed):
     return pd.concat([train_df[rare], sampled]).sort_index()
 
 
-def _weighted_sample(df, rows, seed):
+def _weighted_sample(df, rows, seed, weights="type"):
     """sample_weight kabul etmeyen model için ağırlıkla orantılı örnek."""
     if len(df) <= rows:
         return df
-    w = preprocess.sample_weights(df)
+    w = preprocess.sample_weights(df, weights)
     idx = np.random.default_rng(seed).choice(len(df), size=rows, replace=False, p=w / w.sum())
     return df.iloc[np.sort(idx)]
 
 
-def _fit(name, est, df, seed, max_rows=None):
+def _fit(name, est, df, seed, max_rows=None, weights="type"):
     if _accepts_weight(name):
         X, y = preprocess.xy(df)
         kw = {"clf__sample_weight" if isinstance(est, Pipeline) else "sample_weight":
-              preprocess.sample_weights(df)}
+              preprocess.sample_weights(df, weights)}
         return est.fit(X, y, **kw)
-    sub = _weighted_sample(df, max_rows or len(df), seed)
+    sub = _weighted_sample(df, max_rows or len(df), seed, weights)
     X, y = preprocess.xy(sub)
     return est.fit(X, y)
 
 
-def search_and_fit(name, spec, train_df, search_rows=200000, seed=0):
+def search_and_fit(name, spec, train_df, search_rows=200000, seed=0, weights="type"):
     est, params, n_iter, max_rows = spec
     rows = min(search_rows, max_rows) if max_rows else search_rows
     sub = _search_sample(train_df, rows, seed)
     if not _accepts_weight(name):
-        sub = _weighted_sample(sub, rows, seed)
+        sub = _weighted_sample(sub, rows, seed, weights)
     X, y = preprocess.xy(sub)
     groups = sub["run_id"].to_numpy()
     n_grid = int(np.prod([len(v) for v in params.values()]))
@@ -138,12 +138,12 @@ def search_and_fit(name, spec, train_df, search_rows=200000, seed=0):
                                     cv=cv, random_state=seed, n_jobs=1, refit=False)
         kw = {"groups": groups}
         if _accepts_weight(name):
-            kw["sample_weight"] = preprocess.sample_weights(sub)
+            kw["sample_weight"] = preprocess.sample_weights(sub, weights)
         search.fit(X, y, **kw)
     best = sklearn.base.clone(est).set_params(**search.best_params_)
     print("  %s en iyi: %s (CV F1 %.3f)" % (name, search.best_params_, search.best_score_))
     with sklearn.config_context(enable_metadata_routing=False):
-        return _fit(name, best, train_df, seed, max_rows)
+        return _fit(name, best, train_df, seed, max_rows, weights)
 
 
 def evaluate_detector(name, predict_fn, score_fn, test_df, episodes_by_run):
@@ -165,11 +165,19 @@ def evaluate_detector(name, predict_fn, score_fn, test_df, episodes_by_run):
     row["latency_median_s"] = float(eps["latency_s"].median()) if len(eps) else float("nan")
     row["latency_max_s"] = float(eps["latency_s"].max()) if len(eps) else float("nan")
     row["false_blocks"] = len(fb)
+    row["episode_f1"] = episode_f1(row["episodes_in_target"], len(eps), len(fb))
     row["attacker_side_blocks"] = len(evaluate.side_blocks(test_df, pred, roles.ATTACKER_IPS))
     eps.insert(0, "detector", name)
     fb.insert(0, "detector", name)
     types = dict(types, detector=name)
     return row, types, eps, fb, pred, score
+
+
+def episode_f1(blocked, attacks, false_blocks):
+    """Saldırı bölümleri ve yanlış engeller üzerinden F1. blocked: TARGET_LATENCY_S
+    içinde yakalananlar; saldırı bittikten sonra gelen tespit kaçırılmış sayılır."""
+    denom = blocked + attacks + false_blocks
+    return 2.0 * blocked / denom if denom else float("nan")
 
 
 def hard_mask(df):
@@ -203,11 +211,20 @@ def select_model(results):
     return max(results, key=_worst_f1)["name"]
 
 
-def _episodes(raw_root, run_ids):
-    out = {}
+def _episodes(raw_roots, run_ids):
+    """Koşu dizini hiçbir kökte yoksa hata: sessizce "saldırı yok" sayılırsa
+    kaçan saldırılar sonuçta görünmez."""
+    roots = [raw_roots] if isinstance(raw_roots, str) else raw_roots
+    out, missing = {}, []
     for rid in run_ids:
-        p = os.path.join(raw_root, rid, "attack_log.csv")
+        dirs = [d for d in (os.path.join(r, rid) for r in roots) if os.path.isdir(d)]
+        if not dirs:
+            missing.append(rid)
+            continue
+        p = os.path.join(dirs[0], "attack_log.csv")
         out[rid] = attack_log.read_episodes(p) if os.path.exists(p) else []
+    if missing:
+        raise SystemExit("koşu dizini bulunamadı (--raw): %s" % ", ".join(missing))
     return out
 
 
@@ -238,8 +255,15 @@ def _plots(results_dir, y, preds, scores, selected):
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--data", default=preprocess.DEFAULT_DATASET)
-    p.add_argument("--raw", default=os.path.join(REPO_DIR, "data", "raw"))
+    p.add_argument("--data", nargs="+", default=[preprocess.DEFAULT_DATASET],
+                   help="bir veya daha çok veri seti; birleştirilir")
+    p.add_argument("--raw", nargs="+", default=[os.path.join(REPO_DIR, "data", "raw")],
+                   help="test koşularının attack_log.csv dosyalarının aranacağı kökler")
+    p.add_argument("--weights", choices=preprocess.WEIGHT_MODES, default="type")
+    p.add_argument("--drop-train", default=None,
+                   help="run_id'si bu regex'e uyan koşular yalnızca eğitimden çıkarılır")
+    p.add_argument("--baseline", default=None,
+                   help="aynı testte karşılaştırılacak kayıtlı model; seçime girmez")
     p.add_argument("--out", default=os.path.join(REPO_DIR, "ml", "models"))
     p.add_argument("--results", default=os.path.join(REPO_DIR, "experiments", "results", "ml"))
     p.add_argument("--models", default=DEFAULT_MODELS)
@@ -258,6 +282,13 @@ def main(argv=None):
     os.makedirs(os.path.join(args.out, "candidates"), exist_ok=True)
     os.makedirs(args.results, exist_ok=True)
     train_df, test_df = preprocess.split_frames(preprocess.load_dataset(args.data))
+    if args.drop_train:
+        drop = train_df["run_id"].astype(str).str.contains(args.drop_train, regex=True)
+        if not drop.any():
+            p.error("--drop-train hiçbir eğitim koşusuna uymuyor")
+        print("eğitimden çıkarılan: %s" % ", ".join(
+            sorted(train_df.loc[drop, "run_id"].astype(str).unique())))
+        train_df = train_df[~drop]
     print("train %d satır, test %d satır" % (len(train_df), len(test_df)))
     episodes = _episodes(args.raw, sorted(test_df["run_id"].unique()))
     _, y_test = preprocess.xy(test_df)
@@ -275,6 +306,12 @@ def main(argv=None):
         r, t, e, f, _, _ = evaluate_detector(name, det.predict, None, test_df, episodes)
         rows.append(r), types.append(t), eps_all.append(e), fb_all.append(f)
 
+    if args.baseline:
+        det = detectors.MLDetector(bundle_path=args.baseline)
+        r, t, e, f, _, _ = evaluate_detector("baseline", det.predict, det.score,
+                                             test_df, episodes)
+        rows.append(r), types.append(t), eps_all.append(e), fb_all.append(f)
+
     specs = model_specs(args.seed)
     ml_results = []
     for name in args.models.split(","):
@@ -283,7 +320,8 @@ def main(argv=None):
         if args.evaluate_only:
             det = detectors.MLDetector(bundle_path=path)
         else:
-            est = search_and_fit(name, specs[name], train_df, args.search_rows, args.seed)
+            est = search_and_fit(name, specs[name], train_df, args.search_rows, args.seed,
+                                 args.weights)
             threshold = 0.5 if hasattr(est, "predict_proba") else 0.0
             det = detectors.MLDetector(bundle=detectors.make_bundle(est, name, threshold))
         r, t, e, f, pred, score = evaluate_detector(name, det.predict, det.score,
