@@ -95,6 +95,8 @@ Sayılar farklı (kaynak, hedef, protokol) üçlüleridir. v2, sık ping ve sess
 
 Bu sınavın sonucu artık görüldü. İleride yapılacak bir düzeltme yeni bir bağımsız sınavla ölçülmelidir.
 
+**Güncelleme (1 Ocak 2027):** UDP yanıt kontrolü eklenmiş v2, yeni ve daha zor bir sınavla ölçüldü. Canlı F1 v2'de 0,42, kontrolle 0,65 (hedefin altında); engellenen meşru üçlü 85/810'dan 16/810'a indi. Bedeli: yanıt alan yavaş UDP saldırısı yalnızca alarm üretir, ana matris F1'i 1,00'dan 0,86'ya düşer. Ayrıntı: [udp_yanit_kontrolu.md](udp_yanit_kontrolu.md). Bu sayfadaki diğer sayılar kontrolsüz v2'ye aittir.
+
 ## 6. Raporda belirtilecek sınırlar
 
 - Sürekli, düşük hızlı meşru UDP ile yavaş UDP saldırısı eldeki özniteliklerle güvenilir ayrılmıyor. "Yanıt geliyor mu" öznitelikleri çevrimdışı denendi, sonucu değiştirmedi (`experiments/results/ml/reply_experiment.csv`).

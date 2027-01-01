@@ -56,6 +56,7 @@ python3 experiments/h9.py --dry-run
 python3 experiments/h9.py --resume            # yarıda kalırsa aynı komut; --poll-period 1 ile T karşılaştırması
 python3 experiments/h9.py --detectors ml --al --only test-al --block-mode port   # port kapatma karşılaştırması (flow ile de çalıştır)
 .venv/bin/python experiments/mitigation_report.py data/raw/h9/h9_* --csv experiments/results/h9/h9
+python3 experiments/h9.py --hard --detectors ml-v2,ml-v2+gate --repeats 3 --resume   # UDP yanıt kontrolünün zor sınavı (~5 saat) -> data/raw/h9_hard/; sonuç: docs/udp_yanit_kontrolu.md
 .venv/bin/python experiments/plots.py         # H9 grafikleri -> experiments/results/h9/fig_*.png; sonuçlar: docs/h9_sonuclari.md
 ```
 
@@ -98,6 +99,7 @@ docs/        rapor, sunum, diyagramlar
 - Onay kuralı: bir (kaynak, hedef, protokol) son 30 s içinde en az 2 tespit alınca engellenir (art arda pencere kuralı darbeli saldırıyı kaçırır). Değerler parametredir.
 - Sıralama: önce saldırganın mevcut kuralları `OFPFC_DELETE` ile silinir, sonra DROP kuralı yazılır. Tablo `flow_limit`'e dayanmışsa (tablo şişirme) DROP kuralı aksi hâlde reddedilir. Engellenen kaynak için yeni yönlendirme kuralı yazılmaz.
 - DROP kurallarının (priority 100) `FlowRemoved` olayları öznitelik verisi değildir; telemetriye katılmaz.
+- UDP yanıt kontrolü (`ReplyGate`, `LOWRATE_REPLY_GATE=1`, varsayılan kapalı): modelin saldırı dediği, 200 paket/s altındaki ve yanıt alan UDP akışı engellenmez, yalnızca alarm üretir. Alarm engel sayılmaz. Sonuçları kontrolsüz v2 ile birlikte ver ve sistemi "ML + kural" diye adlandır.
 - Kurban sunucu beyaz listededir; aynı kural için tekrar FlowMod gönderilmez.
 - Dedektörler `controller/detectors.py` içinde ortak `predict` arayüzüyle durur: hacim eşiği, akış eşiği, ML. Karşılaştırma deneyleri bu üçüyle yapılır.
 - Saldırganlar gerçek IP'lerini kullanır; IP sahteciliği ana kapsamda yok.

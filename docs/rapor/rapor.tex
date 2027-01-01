@@ -25,7 +25,7 @@
 \maketitle
 
 \begin{abstract}
-Düşük oranlı DDoS saldırıları hacim eşiklerinin altında kalır ve yazılım tanımlı ağlarda (SDN) anahtarlayıcının akış tablosunu ve kontrol kanalını tüketebilir. Bu çalışmada, yalnızca OpenFlow istatistiklerinden 18 öznitelik çıkaran, akışları Random Forest ile sınıflandıran ve saldırgan akışa süreli DROP kuralı yazan bir Ryu kontrolcüsü geliştirildi. Sistem Mininet'te TCP SYN darbesi, akış tablosu şişirme, yavaş UDP ve düşük oranlı ICMP saldırılarıyla, 241 canlı koşuda sınandı. 3~s'lik sorgu periyodunda 52 saldırının tamamı yanlış engel olmadan, ortalama 4,2~s ve en çok 7,3~s içinde engellendi. Aynı senaryolarda hacim eşiği düşük oranlı saldırıların hiçbirini, akış eşiği yalnızca tablo şişirmeyi yakaladı. Eğitimde bulunmayan meşru davranışlarla yapılan bağımsız sınavda da bütün saldırılar engellendi; ancak sürekli meşru UDP akışları da engellendiği için F1 0,50'ye düştü. Sonuçlar yaklaşımın bilinen trafik koşullarında çalıştığını, genellemenin ise meşru trafiğin çeşitliliğiyle sınırlı olduğunu gösteriyor.
+Düşük oranlı DDoS saldırıları hacim eşiklerinin altında kalır ve yazılım tanımlı ağlarda (SDN) anahtarlayıcının akış tablosunu ve kontrol kanalını tüketebilir. Bu çalışmada, yalnızca OpenFlow istatistiklerinden 18 öznitelik çıkaran, akışları Random Forest ile sınıflandıran ve saldırgan akışa süreli DROP kuralı yazan bir Ryu kontrolcüsü geliştirildi. Sistem Mininet'te TCP SYN darbesi, akış tablosu şişirme, yavaş UDP ve düşük oranlı ICMP saldırılarıyla, 241 canlı koşuda sınandı. 3~s'lik sorgu periyodunda 52 saldırının tamamı yanlış engel olmadan, ortalama 4,2~s ve en çok 7,3~s içinde engellendi. Aynı senaryolarda hacim eşiği düşük oranlı saldırıların hiçbirini, akış eşiği yalnızca tablo şişirmeyi yakaladı. Eğitimde bulunmayan meşru davranışlarla yapılan bağımsız sınavda da bütün saldırılar engellendi; ancak sürekli meşru UDP akışları da engellendiği için F1 0,50'ye düştü. Yanıt alan düşük hızlı UDP akışlarına engel yerine alarm üreten ek bir kural, daha zor ikinci bir sınavda F1'i 0,42'den 0,65'e çıkardı; karşılığında yanıt alan yavaş UDP saldırısı engellenmedi. Sonuçlar yaklaşımın bilinen trafik koşullarında çalıştığını, genellemenin ise meşru trafiğin çeşitliliğiyle sınırlı olduğunu gösteriyor.
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -261,6 +261,28 @@ Sınavda v2 12 saldırının 12'sini en çok 7,1~s'de engelledi. Ancak saldırı
 \label{fig:sinav}
 \end{figure}
 
+\subsection{UDP yanıt kontrolü ve ikinci sınav}
+\label{sec:yanit}
+Sınavdan sonra model değiştirilmeden bir kural eklendi: modelin saldırı dediği UDP akışı 200~paket/s'nin altındaysa ve ters yöndeki paket hızı kendi hızının en az yarısıysa engellenmez, yalnızca alarm üretir. Bu sistem ``ML + kural'' olarak adlandırılır. Kural ilk sınavın hataları görülerek tasarlandığından, senaryoları ve beklenen sonucu önceden sabitlenen ikinci bir sınavla ölçüldü (10 senaryo, 3 tekrar, sistem başına 30 koşu). Bu sınava yanıt alan saldırı, tek yönlü ses ve paket kaybı gibi kuralı zorlayan durumlar bilerek eklendi.
+
+\begin{table}[!t]
+\caption{İkinci Sınav: ML ve ML + Kural}
+\label{tab:yanit}
+\centering
+\begin{tabular}{@{}lcc@{}}
+\toprule
+Ölçüt & ML v2 & ML v2 + kural \\
+\midrule
+Canlı F1 (saldırılı 21 koşu) & 0,42 & 0,65 \\
+Engellenen saldırı & 21/21 & 15/21 \\
+Yalnızca alarm verilen saldırı & 0 & 6 \\
+Engellenen meşru üçlü (30 koşu) & 85/810 & 16/810 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Tablo~\ref{tab:yanit}'e göre kural yanlış engelleri azalttı, ancak F1 hedefin altında kaldı. Yanıt alan 6 yavaş UDP saldırısının hiçbiri engellenmedi. Kalan 16 yanlış engelin tamamı karşı tarafı yanıt vermeyen tek yönlü ses akışlarındadır. Ana matriste kuralın etkileyebileceği senaryolar yeniden koşulduğunda 28 saldırının 15'i engellendi, 13'ü yalnızca alarm üretti. Kuralın dokunmadığı 24 saldırı önceki koşulardan alındığında ana matris F1'i 1,00'dan 0,86'ya düşer.
+
 \subsection{InSDN ile karşılaştırma}
 Dokuz ortak öznitelikle iki veri seti arasında aktarım denendi. InSDN ile eğitilen modeller kendi verimizdeki saldırıları neredeyse hiç yakalayamadı (F1~$\leq$~0,002). Bunun ölçüm farkından mı, saldırı türlerinin farklı olmasından mı geldiği bu deneyle ayrılamaz.
 
@@ -270,7 +292,11 @@ InSDN'in kendi içinde rastgele bölmeyle Random Forest 0,99 tür F1'i verdi; ya
 \section{Tartışma}
 Ana matristeki 1,00 ile sınavdaki 0,50 birlikte okunmalıdır. İlki, meşru trafiğin eğitimdekiyle aynı türden olduğu koşulu ölçer. İkincisi, veri setinde yeterince temsil edilmeyen meşru davranışın sistemi nasıl yanılttığını gösterir. Saldırı kaçırılmaması tek başına yeterli değildir; otomatik engelleme yapan bir sistemde yanlış engel doğrudan hizmet kesintisidir.
 
-Sürekli UDP hatası öznitelik kümesinin bir sınırına da işaret eder: Saniyede 10--20 küçük paket gönderen saldırı ile benzer hızdaki ses akışının sayaçları birbirine çok yakındır. Akışa yanıt gelip gelmediğini gösteren iki öznitelik çevrimdışı denendi, fakat sonucu değiştirmedi. Bu ayrım için daha uzun süreli davranış bilgisi veya hizmete özgü izin listeleri gerekebilir.
+Sürekli UDP hatası öznitelik kümesinin bir sınırına da işaret eder: Saniyede 10--20 küçük paket gönderen saldırı ile benzer hızdaki ses akışının sayaçları birbirine çok yakındır. Akışa yanıt gelip gelmediğini gösteren iki öznitelik çevrimdışı denendi, fakat sonucu değiştirmedi.
+
+Hatanın iki kaynağı bulundu. Eğitimdeki yavaş UDP saldırısının bir bölümü, meşru ses akışıyla aynı paket boyutuna, hıza ve porta sahiptir ve sunucudan yanıt alır; bu örnekler çelişkilidir. Ayrıca tür başına eşit ağırlık verildiğinden bir yavaş UDP satırı, bir meşru satırdan yaklaşık 165 kat ağırdır. Küçültülmüş eğitim verisiyle yapılan çevrimdışı denemede ağırlığın düzeltilmesi ilk sınavdaki F1'i 0,49'dan 0,61'e çıkardı; çelişkili örnekler de çıkarılıp yanıt öznitelikleri eklendiğinde değer 0,81--0,91 oldu. Bu modeller canlı denenmedi ve sonuçlar görülmüş bir sınava aittir.
+
+Yanıt kontrolü bu belirsizliği gidermez, hatayı hizmet kesintisinden alarma kaydırır. Kuralı bilen bir saldırgan, yanıt veren bir hizmete düşük hızda UDP göndererek engelden kaçabilir. Kesin ayrım için akış sayaçlarının dışında bilgi, örneğin isteğin geçerliliğine dair sunucu geri bildirimi veya kurban bazlı toplam görünüm gerekir.
 
 Çalışmanın diğer sınırları şunlardır:
 \begin{itemize}
@@ -281,9 +307,9 @@ Sürekli UDP hatası öznitelik kümesinin bir sınırına da işaret eder: Sani
 \end{itemize}
 
 \section{Sonuç}
-Bu çalışmada düşük oranlı DDoS saldırılarını yalnızca OpenFlow istatistikleriyle tespit eden ve saldırgan akışı engelleyen bir SDN kontrolcüsü geliştirildi. Bilinen trafik koşullarında sistem üç başarı ölçütünü de karşıladı: F1 1,00, en uzun gecikme 7,3~s ve engelden sonra normale dönen meşru trafik. Eşik yöntemleri aynı saldırıların çoğunu kaçırdı. Yeni meşru davranışlarla yapılan sınavda gecikme hedefi korundu, F1 hedefi karşılanmadı.
+Bu çalışmada düşük oranlı DDoS saldırılarını yalnızca OpenFlow istatistikleriyle tespit eden ve saldırgan akışı engelleyen bir SDN kontrolcüsü geliştirildi. Bilinen trafik koşullarında sistem üç başarı ölçütünü de karşıladı: F1 1,00, en uzun gecikme 7,3~s ve engelden sonra normale dönen meşru trafik. Eşik yöntemleri aynı saldırıların çoğunu kaçırdı. Yeni meşru davranışlarla yapılan iki sınavda engellenen saldırılar için gecikme hedefi korundu, F1 hedefi karşılanmadı; yanıt kontrolü F1'i yükseltti, fakat hedefe ulaştırmadı.
 
-Gelecek çalışmada öncelik, sürekli meşru UDP akışlarını saldırıdan ayıracak öznitelikler ve bunların yeni bir bağımsız sınavla ölçülmesidir. Kaynak IP doğrulaması ve fiziksel anahtarlayıcıda sınama bunu izleyebilir. Kaynak kodu, model ve sonuç tabloları proje deposundadır \cite{repo}.
+Gelecek çalışmada öncelik, sürekli meşru UDP akışlarını saldırıdan ayıracak sunucu geri bildirimi ile kurban bazlı görünüm ve bunların yeni bir bağımsız sınavla ölçülmesidir. Kaynak IP doğrulaması ve fiziksel anahtarlayıcıda sınama bunu izleyebilir. Kaynak kodu, model ve sonuç tabloları proje deposundadır \cite{repo}.
 
 \begin{thebibliography}{99}
 \bibitem{kreutz} D. Kreutz, F. M. V. Ramos, P. E. Veríssimo, C. E. Rothenberg, S. Azodolmolky, and S. Uhlig, ``Software-defined networking: A comprehensive survey,'' \textit{Proc. IEEE}, vol. 103, no. 1, pp. 14--76, Jan. 2015, doi: 10.1109/JPROC.2014.2371999.
