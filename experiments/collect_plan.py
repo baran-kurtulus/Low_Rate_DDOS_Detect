@@ -13,6 +13,7 @@ import random
 from collections import namedtuple
 
 import diverse_plan
+import final_plan
 import hard_plan
 import stress_plan
 import v3_plan
@@ -106,6 +107,8 @@ def scenario_dict(kind, variant):
         return diverse_plan.apply(scenario_dict(kind, "v1" + AL_SUFFIX), kind, variant)
     if (kind, variant) in hard_plan.ALL:
         return hard_plan.apply(scenario_dict(kind, "v1" + AL_SUFFIX), kind, variant)
+    if (kind, variant) in final_plan.FINAL:
+        return final_plan.apply(scenario_dict(kind, "v1" + AL_SUFFIX), kind, variant)
     if (kind, variant) in v3_plan.RUNS:
         return v3_plan.apply(scenario_dict(kind, "v1" + AL_SUFFIX), kind, variant)
     if (kind, variant) in stress_plan.STRESS:

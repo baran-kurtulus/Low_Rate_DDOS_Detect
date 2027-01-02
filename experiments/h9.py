@@ -32,6 +32,7 @@ sys.path.insert(0, os.path.join(REPO_DIR, "experiments"))
 import collect  # noqa: E402
 import collect_plan as plan  # noqa: E402
 import diverse_plan  # noqa: E402
+import final_plan  # noqa: E402
 import hard_plan  # noqa: E402
 import stress_plan  # noqa: E402
 
@@ -46,6 +47,8 @@ EXAM_SCENARIOS = tuple(diverse_plan.EXAM)   # model v2 son sınavı
 EXAM_SEED_BASE = 300000
 HARD_SCENARIOS = tuple(hard_plan.HARD)      # UDP yanıt kontrolünün zor sınavı
 HARD_SEED_BASE = 400000
+FINAL_SCENARIOS = tuple(final_plan.FINAL)   # model v3b + yanıt kontrolünün son sınavı
+FINAL_SEED_BASE = 600000    # v3 toplaması 500000'i kullanır
 GATE_SUFFIX = "+gate"
 DURATION = 260          # 60 s ısınma + ilk saldırı penceresi + toparlanma
 FIELDS = collect.RUNS_FIELDS + ["detector", "block_mode", "poll_period", "duration", "bandwidth_mbit"]
@@ -53,7 +56,8 @@ KEY = ("detector", "block_mode", "poll_period", "duration", "bandwidth_mbit", "k
        "variant", "repeat")
 
 
-def build(detectors, repeats, al=False, stress=False, exam=False, hard=False):
+def build(detectors, repeats, al=False, stress=False, exam=False, hard=False,
+          final=False):
     """[(RunSpec, dedektör)]: tekrar içinde karıştırılmış, sabit sırayla."""
     scen = STRESS_SCENARIOS if stress else SCENARIOS + AL_SCENARIOS
     base = STRESS_SEED_BASE if stress else SEED_BASE
@@ -61,6 +65,8 @@ def build(detectors, repeats, al=False, stress=False, exam=False, hard=False):
         scen, base = EXAM_SCENARIOS, EXAM_SEED_BASE
     if hard:
         scen, base = HARD_SCENARIOS, HARD_SEED_BASE
+    if final:
+        scen, base = FINAL_SCENARIOS, FINAL_SEED_BASE
     out = []
     for rep in range(1, repeats + 1):
         block = []
@@ -110,6 +116,8 @@ def main(argv=None, runner=subprocess, sleep=time.sleep):
                    help="model v2 son sınavı (diverse_plan.EXAM)")
     p.add_argument("--hard", action="store_true",
                    help="UDP yanıt kontrolünün zor sınavı (hard_plan.py)")
+    p.add_argument("--final", action="store_true",
+                   help="model v3b + UDP yanıt kontrolünün son sınavı (final_plan.py)")
     p.add_argument("--hard-pilot", action="store_true",
                    help="zor sınav altyapısının tek koşuluk denemesi (sınav senaryosu değildir)")
     p.add_argument("--detectors", default=",".join(DETECTORS),
@@ -129,10 +137,11 @@ def main(argv=None, runner=subprocess, sleep=time.sleep):
     args.out = args.out or os.path.join(REPO_DIR, "data", "raw",
                                         "h9_exam" if args.exam else
                                         "h9_hard" if args.hard else
+                                        "h9_final" if args.final else
                                         "h9_hard_pilot" if args.hard_pilot else
                                         "h9_stress" if args.stress else "h9")
-    if args.exam + args.stress + args.hard + args.hard_pilot > 1:
-        p.error("--exam, --stress ve --hard birlikte kullanılamaz")
+    if args.exam + args.stress + args.hard + args.hard_pilot + args.final > 1:
+        p.error("--exam, --stress, --hard ve --final birlikte kullanılamaz")
     detectors = [d for d in args.detectors.split(",") if d]
     unknown = sorted(d for d in set(detectors) - set(DETECTORS)
                      if not (model_path(d) and os.path.exists(model_path(d))))
@@ -144,7 +153,7 @@ def main(argv=None, runner=subprocess, sleep=time.sleep):
     extra = {"block_mode": args.block_mode, "poll_period": args.poll_period, "duration": args.duration,
              "bandwidth_mbit": args.bandwidth_mbit}
     runs_csv = os.path.join(args.out, "runs.csv")
-    runs = build(detectors, args.repeats, args.al, args.stress, args.exam, args.hard)
+    runs = build(detectors, args.repeats, args.al, args.stress, args.exam, args.hard, args.final)
     if args.hard_pilot:
         runs = [(plan.RunSpec(k, v, 1, "pilot", 999), d) for k, v in hard_plan.PILOT
                 for d in detectors]
